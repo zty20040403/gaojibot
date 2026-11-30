@@ -24,11 +24,16 @@ class MessageVectorWorker:
         self.catalog = MessageVectorJobs(runtime.database,runtime.jobs,token,self.service.backend,self.service.embedder,
             admission=runtime.store.admitted,clock=runtime.store.clock)
         self.after,self.before = '',{}
+        self.next_purge = 0.0
         self.worker = DurableJobWorker(runtime.jobs,logger=runtime.logger,concurrency=2,per_scope_limit=1,
             database_calls=runtime._calls,worker_id='semantic:'+token.holder_id)
         self.worker.register(self.catalog.kind,self.execute,timeout_seconds=self.service.embedder.timeout_seconds+30)
 
     async def schedule_once(self):
+        now = asyncio.get_running_loop().time()
+        if now >= self.next_purge:
+            self.next_purge = now + 180
+            await self.runtime._calls(self.catalog.purge_finished)
         endpoints = await self.runtime._calls(self.catalog.endpoints,after=self.after,limit=4)
         if not endpoints:
             self.after = ''

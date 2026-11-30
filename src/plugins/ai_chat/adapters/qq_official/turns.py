@@ -389,7 +389,7 @@ class OfficialTurnLifecycle:
 
 
 class OfficialTurnConsumer:
-    def __init__(self, *, token, store, outbox, journal, database_calls,
+    def __init__(self, *, token, store, outbox, journal, database_calls, lease_calls,
                  orchestrator, command_services, transport_state, usage=None,
                  sender_wake=None, policy=None, clock=time.time,
                  model_timeout_seconds=600, business_services=None, rest_provider=None, file_provider=None,
@@ -398,6 +398,7 @@ class OfficialTurnConsumer:
             raise ValueError("invalid_model_timeout")
         self.token, self.store, self.outbox = token, store, outbox
         self.journal, self._calls, self.orchestrator = journal, database_calls, orchestrator
+        self._lease_calls = lease_calls
         self.command_services, self.transport_state, self.usage = command_services, transport_state, usage
         self.sender_wake, self.policy, self.clock = sender_wake, policy, clock
         self.model_timeout_seconds = model_timeout_seconds
@@ -548,7 +549,7 @@ class OfficialTurnConsumer:
             args = handle, inbound, text, checkpoint, mid_turn, decision.journal_turn_id
             if handle.execution_kind != 'chat':
                 return await self._execute(*args)
-            return await guarded_wait(self._execute(*args), lambda: self._calls(self._renew, handle),
+            return await guarded_wait(self._execute(*args), lambda: self._lease_calls(self._renew, handle),
                                       timeout=None, interval=TURN_LEASE_SECONDS / 3)
         except asyncio.CancelledError:
             raise
@@ -800,7 +801,8 @@ def build_turn_consumer(runtime, token, app):
         operations_owners=app.settings.sandbox_operations_owners,
         shutting_down=lambda: runtime._stopping or runtime._gateway is None,
         token=token, store=runtime.store, outbox=runtime.outbox, journal=runtime.journal,
-        database_calls=runtime._calls, orchestrator=orchestrator, command_services=command_services,
+        database_calls=runtime._calls, lease_calls=runtime._lease_calls,
+        orchestrator=orchestrator, command_services=command_services,
         business_services=build_business_services(runtime, app),
         policy=runtime.loaded.delivery.turn_policy(), transport_state=transport_state,
         usage=app.usage_store, sender_wake=lambda: runtime.sender.wake() if runtime.sender is not None else None,

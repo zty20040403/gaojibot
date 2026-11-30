@@ -71,6 +71,17 @@ class MessageVectorJobs:
                 'SELECT endpoint_key FROM qq_official_endpoints WHERE account_key=? AND endpoint_key>? ORDER BY endpoint_key LIMIT ?',
                 (self.token.account_key,after,min(max(int(limit),1),64))).fetchall()]
 
+    def purge_finished(self):
+        now = int(self.clock())
+        with self.transaction() as cursor:
+            assert_epoch(cursor,self.token)
+            cursor.execute('''DELETE FROM durable_jobs WHERE job_id IN (
+                SELECT job_id FROM durable_jobs WHERE kind=? AND (
+                    (status='succeeded' AND finished_at<?) OR (status='failed' AND finished_at<?))
+                ORDER BY job_id LIMIT 256 FOR UPDATE SKIP LOCKED)''',
+                (self.kind,now-86400,now-7*86400))
+            return cursor.rowcount
+
     def enqueue(self,endpoint,*,limit=16,before=None):
         with self.transaction() as cursor:
             route = self._route(cursor,endpoint)

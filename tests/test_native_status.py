@@ -32,7 +32,7 @@ class StatusFixture(unittest.IsolatedAsyncioTestCase):
             model_billing=ModelBilling(self.f.database) if enabled else None)
         runtime = SimpleNamespace(agent_service=None,store=SimpleNamespace(admitted=self.f.admission,clock=lambda:self.f.now,
             authority=SimpleNamespace(owner_for_actor=lambda *_:None)),deliveries=self.deliveries,outbox=self.outbox,
-            journal=self.journal,_calls=self.calls,sender=None,_token=self.f.token,_gateway=SimpleNamespace(state='ready'),
+            journal=self.journal,_calls=self.calls,_lease_calls=self.lease_calls,sender=None,_token=self.f.token,_gateway=SimpleNamespace(state='ready'),
             loaded=SimpleNamespace(account=self.f.account,credentials=object(),delivery=SimpleNamespace(turn_policy=lambda:None)))
         self.native_runtime = runtime
         with patch.object(turns,'PlatformChatService'),patch.object(turns,'build_platform_chat_orchestrator',return_value=self.orchestrator):

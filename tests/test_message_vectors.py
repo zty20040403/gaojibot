@@ -52,10 +52,34 @@ class MessageVectorTests(OutboxFixture):
         self.assertNotIn('TEST slides',str(job.payload))
         self.catalog.save(job,document,self.vector); self.succeed(job)
         self.catalog = self.make_catalog()
+        self.now += 86401
+        self.assertEqual(self.catalog.purge_finished(),1)
+        self.assertIsNone(self.jobs.get(job.job_id))
         self.assertEqual(self.catalog.enqueue(self.endpoint),[])
         self.assertEqual(len(self.query('SELECT * FROM semantic_documents')),1)
         self.query('UPDATE messages SET rendered_text=? WHERE canonical_message_id=?',('TEST_CORRUPTED_CACHE',message.canonical_message_id))
         self.assertEqual(self.catalog.enqueue(self.endpoint),[])
+
+    def test_retention_uses_finish_time_and_only_removes_this_accounts_semantic_jobs(self):
+        day = 86400
+        cases = [
+            (self.catalog.kind, 'succeeded', day+1, True),
+            (self.catalog.kind, 'succeeded', day, False),
+            (self.catalog.kind, 'failed', 7*day+1, True),
+            (self.catalog.kind, 'failed', 7*day, False),
+            (self.catalog.kind, 'cancelled', 8*day, False),
+            (self.catalog.kind, 'pending', None, False),
+            (self.catalog.kind, 'running', None, False),
+            ('qq_official.agent.TEST_ACCOUNT', 'succeeded', 8*day, False),
+            ('qq_official.semantic.TEST_OTHER', 'failed', 8*day, False),
+        ]
+        for i,(kind,status,age,_) in enumerate(cases):
+            job,_ = self.jobs.enqueue(kind=kind,idempotency_key=f'TEST_RETENTION_{i}',now=self.now-9*day)
+            self.query('UPDATE durable_jobs SET status=?,finished_at=? WHERE job_id=?',
+                       (status,self.now-age if age is not None else None,job.job_id))
+        self.assertEqual(self.catalog.purge_finished(),2)
+        self.assertEqual({row['idempotency_key'] for row in self.query('SELECT idempotency_key FROM durable_jobs')},
+                         {f'TEST_RETENTION_{i}' for i,case in enumerate(cases) if not case[3]})
 
     def test_hidden_or_changed_canonical_ir_is_denied_and_new_content_is_enqueued(self):
         message = self.message(); self.catalog.enqueue(self.endpoint); job = self.claim()

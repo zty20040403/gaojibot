@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -93,6 +94,39 @@ class OfficialTurnFixture:
 
 
 class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_turn_renews_while_all_shared_database_slots_are_busy(self):
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def completion(**kwargs):
+            entered.set()
+            await finish.wait()
+            return model_response('TEST renewed', [], kwargs)
+
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', new=completion):
+            async with verified_ready_platform() as fake:
+                runtime = await self.open_runtime(fake, self.application())
+                await self.emit(fake, native='TEST_RENEW', content='TEST slow queue')
+                await asyncio.wait_for(entered.wait(), 5)
+                ready, release = threading.Barrier(5), threading.Event()
+
+                def slow_call():
+                    ready.wait(timeout=5)
+                    release.wait()
+
+                blockers = asyncio.gather(*(runtime._calls(slow_call) for _ in range(4)))
+                try:
+                    await asyncio.to_thread(ready.wait, 5)
+                    query = 'SELECT expires_at FROM scope_leases WHERE scope_key=?'
+                    scope = EndpointKey(runtime.loaded.account, 'private', 'TEST_RUNTIME_OWNER').scope.key
+                    expiry = self.query(query, (scope,))[0]['expires_at']
+                    await self.wait_db(query, (scope,), lambda rows: rows[0]['expires_at'] > expiry, timeout=8)
+                finally:
+                    release.set()
+                    finish.set()
+                    await blockers
+                self.assertEqual((await self.complete('TEST_RENEW'))[0]['state'], 'handed_off')
+                await runtime.stop()
+
     async def test_mid_turn_messages_merge_into_running_turn_without_queueing(self):
         app=self.application()
         calls=[]

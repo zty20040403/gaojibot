@@ -138,6 +138,7 @@ class OfficialRuntime:
         self.store = None
         self.jobs = None
         self._calls = DatabaseCalls()
+        self._lease_calls = DatabaseCalls(concurrency=1)
         self._lifecycle_lock = asyncio.Lock()
         self._supervisor = BackgroundTaskSupervisor(logger)
         self._resume = asyncio.Event()
@@ -522,14 +523,18 @@ class OfficialRuntime:
                 work.interrupt(endpoint,before_generation=generation)
                 forget_pending(endpoint,before_generation=generation)
 
+        async def probe_account():
+            while not self._stopping:
+                if not await self._lease_calls(lease.probe):
+                    raise LeaseLost("Official account lease was lost")
+                await asyncio.sleep(self.probe_seconds)
+
         async def monitor():
             loop = asyncio.get_running_loop()
             next_purge = 0.0
             next_result_scan = 0.0
             next_file_scan = 0.0
             while not self._stopping:
-                if not await self._calls(lease.probe):
-                    raise LeaseLost("Official account lease was lost")
                 await resume_ready_turns()
                 await reconcile_controls()
                 if loop.time() >= next_purge:
@@ -626,7 +631,7 @@ class OfficialRuntime:
                 resources.push_async_callback(self.agent_service.close)
                 await self._calls(self.agent_service.store.recover, token.account_key)
                 await self.agent_service.start()
-                agent_worker = DurableJobWorker(self.jobs, logger=self.logger, poll_seconds=0.1,
+                agent_worker = DurableJobWorker(self.jobs, logger=self.logger, poll_seconds=1,
                     concurrency=3, per_scope_limit=3, database_calls=self._calls)
                 agent_worker.register(account_job_kind("agent", self.loaded.account.key), self.agent_service.execute)
             if factory is None and self.application is not None:
@@ -638,7 +643,8 @@ class OfficialRuntime:
             vector_worker = await self._optional_feature('semantic',build_vector_worker,self,token)
             self.state, self.reason = "running", "receiving_events"
             interrupted = await self._calls(self._recover_interrupted_turns, token)
-            tasks = [asyncio.create_task(gateway.run(on_dispatch)), asyncio.create_task(monitor())]
+            tasks = [asyncio.create_task(gateway.run(on_dispatch)), asyncio.create_task(probe_account()),
+                     asyncio.create_task(monitor())]
             if background.proactive is not None:
                 tasks.append(asyncio.create_task(attention_worker()))
             if self.sender is not None:
@@ -817,6 +823,7 @@ class OfficialRuntime:
                 # database-thread draining, lease release or store cleanup.
                 self.logger.warning("Official gateway close failed; draining account runtime.")
         await self._supervisor.stop_all()
+        await self._lease_calls.close()
         await self._calls.close()
         await self._close_stores()
         self.state, self.reason = "stopped", "stopped"

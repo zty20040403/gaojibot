@@ -114,6 +114,17 @@ class MessageVectorWorkerTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.worker.schedule_once(),0)
         self.assertEqual(self.requests,[])
 
+    async def test_schedule_does_not_drain_a_retention_backlog_in_one_poll(self):
+        self.query('''INSERT INTO durable_jobs(kind,idempotency_key,status,next_attempt_at,created_at,updated_at,finished_at)
+            SELECT ?, 'TEST_BACKLOG_' || i, 'succeeded',0,0,0,? FROM generate_series(1,257) AS i''',
+            (self.worker.catalog.kind,self.now-86401))
+        await self.worker.schedule_once()
+        await self.worker.schedule_once()
+        self.assertEqual(self.jobs.stats()['succeeded'],1)
+        self.worker.next_purge = 0
+        await self.worker.schedule_once()
+        self.assertEqual(self.jobs.stats()['succeeded'],0)
+
     async def test_disabled_or_unmetered_factory_never_creates_a_model_channel(self):
         self.app.settings.semantic_enabled = False
         self.assertIsNone(build_worker(self.runtime,self.token))

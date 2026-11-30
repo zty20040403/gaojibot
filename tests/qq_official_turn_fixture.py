@@ -100,6 +100,8 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.calls = DatabaseCalls()
+        self.lease_calls = DatabaseCalls(concurrency=1)
+        self.addAsyncCleanup(self.lease_calls.close)
         ports = orchestrator_module.ChatPorts(
             conversation_id=lambda inbound: inbound.endpoint.key, endpoint_enabled=lambda _: True,
             group_default_profile=lambda _: None, reply_target_turn=lambda _: None,
@@ -116,7 +118,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.consumer = OfficialTurnConsumer(
             token=self.f.token, store=SimpleNamespace(admitted=self.f.admission),
-            outbox=self.outbox, journal=self.journal, database_calls=self.calls,
+            outbox=self.outbox, journal=self.journal, database_calls=self.calls, lease_calls=self.lease_calls,
             orchestrator=self.orchestrator, command_services=CommandServices(running_tasks=self.tasks),
             transport_state=lambda: self.transport, clock=lambda: self.f.now,
         )
