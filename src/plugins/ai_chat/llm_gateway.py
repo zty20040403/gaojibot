@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -410,6 +411,14 @@ def _leading_system_only(messages: list[Any]) -> list[Any]:
     return result
 
 
+def _agy_session_id(profile: ModelProfile) -> str:
+    billing = active_billing()
+    # The host billing scope spans every model/tool round of a conversation turn.
+    scope = (f"conversation:{billing.source.endpoint.scope.key}" if billing is not None
+             else f"profile:{profile.name}")
+    return hashlib.sha256(scope.encode()).hexdigest()[:32]
+
+
 class OpenAIChatProvider:
     def __init__(self) -> None:
         self._clients: dict[str, AsyncOpenAI] = {}
@@ -434,6 +443,11 @@ class OpenAIChatProvider:
     ) -> Any:
         client = self._client(profile).with_options(max_retries=0)
         request = {key: value for key, value in kwargs.items() if value is not None}
+        if profile.provider == "agy":
+            request["extra_headers"] = {
+                **request.get("extra_headers", {}),
+                "X-Agy-Session-Id": _agy_session_id(profile),
+            }
         if not profile.capabilities.mid_system and isinstance(request.get("messages"), list):
             request["messages"] = _leading_system_only(request["messages"])
         if profile.max_output_tokens > 0 and not {"max_tokens", "max_completion_tokens"} & request.keys():
@@ -452,7 +466,8 @@ class OpenAIChatProvider:
             client = client.with_options(max_retries=0)
         try:
             _assert_model_job_owned()
-            response = await client.models.list()
+            options = {"extra_headers": {"X-Agy-Session-Id": _agy_session_id(profile)}} if profile.provider == "agy" else {}
+            response = await client.models.list(**options)
         except RateLimitError as exc:
             raise LLMRateLimitError(
                 f"{profile.provider} rate limit reached"

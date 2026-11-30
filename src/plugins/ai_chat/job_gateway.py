@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -413,6 +414,10 @@ class JobGateway:
             request.state.model_receipt = receipt
             if receipt is not None:
                 await receipt.start()
+            headers = {'Authorization': 'Bearer ' + key, 'Accept': request.headers.get('accept', '*/*')}
+            if native:
+                scope = f"job:{channel.source['job_id']}"
+                headers['X-Agy-Session-Id'] = hashlib.sha256(scope.encode()).hexdigest()[:32]
             upstream = None
             try:
                 upstream = await self.client.send(
@@ -420,7 +425,7 @@ class JobGateway:
                         'POST',
                         base_url.rstrip('/') + request.url.path.removeprefix('/v1'),
                         json=attempt_payload,
-                        headers={'Authorization': 'Bearer ' + key, 'Accept': request.headers.get('accept', '*/*')},
+                        headers=headers,
                     ),
                     stream=True,
                 )
