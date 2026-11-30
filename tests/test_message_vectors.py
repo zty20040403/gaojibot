@@ -149,14 +149,26 @@ class MessageVectorTests(OutboxFixture):
         with self.assertRaises(PermissionError):self.catalog.current(job)
         self.assertEqual(self.catalog.enqueue(self.endpoint),[])
 
-    def test_account_lease_replacement_and_model_change_invalidate_old_task(self):
+    def test_account_takeover_fences_old_writer_without_changing_job_identity(self):
         self.message(); self.catalog.enqueue(self.endpoint); job = self.claim()
+        _,document = self.catalog.current(job)
         self.embedder.model = 'TEST_CHANGED_MODEL'
         with self.assertRaises(PermissionError):self.catalog.current(job)
         self.embedder.model = 'TEST_EMBED'
         self.account_lease.close(); self.account_lease = self.lease(); self.token = self.account_lease.acquire()
-        with self.assertRaises(LeaseLost):self.catalog.current(job)
-        self.catalog = self.make_catalog(); self.assertEqual(len(self.catalog.enqueue(self.endpoint)),1)
+        with self.assertRaises(LeaseLost):self.catalog.save(job,document,self.vector)
+        self.catalog = self.make_catalog(); self.assertEqual(self.catalog.enqueue(self.endpoint),[])
+        with self.assertRaises(PermissionError):
+            self.catalog.save(replace(job,lease_generation=job.lease_generation+1),document,self.vector)
+        self.assertEqual(self.query('SELECT * FROM semantic_documents'),[])
+
+    def test_endpoint_generation_change_requires_new_job(self):
+        self.message(); self.catalog.enqueue(self.endpoint); job = self.claim()
+        _,document = self.catalog.current(job)
+        self.query('UPDATE qq_official_endpoints SET generation=generation+1 WHERE endpoint_key=?',(self.endpoint.key,))
+        with self.assertRaisesRegex(PermissionError,'semantic_job_source_changed'):
+            self.catalog.save(job,document,self.vector)
+        self.assertEqual(len(self.catalog.enqueue(self.endpoint)),1)
 
     def test_backfill_pages_and_account_queue_are_bounded_before_content_hash_work(self):
         messages = [self.message(label='TEST_PAGE_'+str(index)) for index in range(130)]

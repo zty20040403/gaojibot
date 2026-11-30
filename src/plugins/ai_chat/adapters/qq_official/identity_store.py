@@ -33,7 +33,7 @@ def snapshot(cursor, account):
 
 
 def _observe(cursor, token, user, now, source):
-    assert_epoch(cursor, token)
+    assert_epoch(cursor, token, for_update=True)
     account = AccountKey.parse(token.account_key)
     current = snapshot(cursor, account)
     revision = current.revision if current else 0

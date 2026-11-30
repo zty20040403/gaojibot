@@ -30,6 +30,7 @@ from src.plugins.ai_chat.timeline import render_line
 from .commands import guarded_services, route_command, usage_callback
 from .conversation_control import permitted
 from .lease import LeaseLost, assert_epoch
+from .official_metrics import observe
 from .renderer import render_plan
 from .sections import ReplyStream
 from .vision_adapter import guarded_wait
@@ -90,8 +91,9 @@ def claim_execution(cursor, *, token, inbox_id: str, now: int, deadline_at: int,
     existing = cursor.execute("SELECT * FROM qq_official_turn_executions WHERE inbox_id=?",
                               (inbox["inbox_id"],)).fetchone()
     if resuming_execution_id is not None:
+        local_retry = existing['account_fencing_epoch'] == token.epoch and existing['reason_code'] == 'scope_retry_pending'
         if (existing['execution_id'] != resuming_execution_id or existing['state'] not in {'prepared', 'executing'}
-                or existing['account_fencing_epoch'] >= token.epoch):
+                or (existing['account_fencing_epoch'] >= token.epoch and not local_retry)):
             raise ExecutionFenceLost('turn_not_reclaimable')
     elif existing is not None:
         return ExecutionDecision("already_running" if existing["state"] == "executing" else existing["state"])
@@ -101,9 +103,11 @@ def claim_execution(cursor, *, token, inbox_id: str, now: int, deadline_at: int,
                       until=now+TURN_LEASE_SECONDS) if execution_kind == 'chat' else 1
     if resuming_execution_id is not None:
         row = cursor.execute('''UPDATE qq_official_turn_executions SET account_fencing_epoch=?,worker_owner=?,
-            job_lease_generation=?,execution_revision=execution_revision+1,updated_at=? WHERE execution_id=? RETURNING *''',
+            job_lease_generation=?,execution_revision=execution_revision+1,updated_at=?,
+            reason_code=CASE WHEN reason_code='scope_retry_pending' THEN 'scope_retried' ELSE reason_code END
+            WHERE execution_id=? RETURNING *''',
             (token.epoch, token.holder_id, gen, now, resuming_execution_id)).fetchone()
-        return ExecutionDecision(row['state'], handle=_issue(row), journal_turn_id=row['journal_turn_id'])
+        return ExecutionDecision(row['state'], row['reason_code'], handle=_issue(row), journal_turn_id=row['journal_turn_id'])
     fields = dict(
         execution_id=secrets.token_hex(16), account_key=token.account_key,
         endpoint_key=endpoint.key, requester_actor_key=actor.key, inbox_id=inbox["inbox_id"], job_id=None,
@@ -188,6 +192,9 @@ class OfficialTurnLifecycle:
         self.platform: OfficialTurnPlatform | None = None
         self.journal_turn_id: int | None = None
         self.delivery_outcome: str = "pending"
+        self.scope_retry = False
+        self.failure_reason = 'consumer_execution_interrupted'
+        self.failure_trace = None
 
     def _current(self, cursor):
         return assert_execution_current(
@@ -216,8 +223,10 @@ class OfficialTurnLifecycle:
         return row
 
     @contextmanager
-    def effect_scope(self, inbound):
+    def effect_scope(self, inbound, *, lock_account=False):
         with self.transactions.transaction() as cursor:
+            if lock_account:
+                assert_epoch(cursor, self.token, for_update=True)
             self.command_source(cursor, inbound)
             yield cursor
 
@@ -270,6 +279,10 @@ class OfficialTurnLifecycle:
                                    tools=sum(1 for message in trace.messages if message.get("role") == "tool"))
         if scope_key != self.handle.scope_key or not isinstance(final_text, str):
             raise LifecycleError("execution_result_mismatch")
+        if status == 'crashed' and self.scope_retry:
+            self.failure_trace = trace
+            self.delivery_outcome = 'scope_retry_failed'
+            return
         silent = status in {"silence", "aborted", "cancelled"} or not final_text.strip()
         profile = trace.profile if trace is not None and trace.profile else None
         reply_text = final_text if silent or self.platform is None else await self.platform.fit_reply(
@@ -341,6 +354,31 @@ class OfficialTurnLifecycle:
             self.platform.wake()
 
     async def interrupted(self, *, turn_id, reason, trace=None):
+        # Only the consumer knows whether the watchdog cancelled the model or the
+        # runtime cancelled the entire turn. Keep the checkpoint until it decides.
+        self.failure_reason, self.failure_trace = reason, trace
+
+    def _scope_abort(self, cursor, row, now):
+        endpoint = self.handle.endpoint
+        route = cursor.execute('SELECT generation,route_epoch FROM qq_official_endpoints WHERE endpoint_key=? FOR UPDATE',
+                               (endpoint.key,)).fetchone()
+        if ((route['generation'], route['route_epoch']) != (self.handle.endpoint_generation, self.handle.route_epoch)
+                or not self.admission(cursor, endpoint, self.handle.actor)
+                or not permitted(cursor, endpoint, canonical=self.handle.canonical_message_id)):
+            return 'abandoned'
+        # Pending and ambiguous parts can still reach the user. Don't replay them either.
+        part = cursor.execute('''SELECT 1 FROM deliveries WHERE endpoint_key=? AND source_canonical_message_id=?
+            AND status NOT IN ('failed','cancelled') LIMIT 1''', (endpoint.key, self.handle.canonical_message_id)).fetchone()
+        if not part and now < row['deadline_at'] and row['reason_code'] not in {'scope_retry_pending', 'scope_retried'}:
+            cursor.execute("UPDATE qq_official_turn_executions SET reason_code='scope_retry_pending',updated_at=? WHERE execution_id=?",
+                           (now, row['execution_id']))
+            return 'retried'
+        enqueue_turn_notice(cursor, self.platform.outbox, self.token, row, now, 'scope-abort:', '刚才那条没回上，麻烦再说一次')
+        return 'notified'
+
+    async def close_interrupted(self, reason=None, *, scope_abort=False):
+        reason, trace = reason or self.failure_reason, self.failure_trace
+
         def run():
             now = int(self.clock())
             with self.transactions.transaction() as cursor:
@@ -353,19 +391,24 @@ class OfficialTurnLifecycle:
                     raise LifecycleError("execution_source_mismatch")
                 if row['execution_revision'] != self.handle.execution_revision:
                     raise ExecutionFenceLost('turn_lease_lost')
-                if row["journal_turn_id"] != turn_id:
-                    raise LifecycleError("execution_journal_mismatch")
+                turn_id = self.journal_turn_id
+                if row['journal_turn_id'] != turn_id:
+                    raise LifecycleError('execution_journal_mismatch')
                 if row["state"] not in {"prepared", "executing"}:
                     return row["state"]
                 if (reason == 'turn_cancelled_or_owner_lost' and self.shutting_down() and row['checkpoint_json'] is not None
                         and now < row['deadline_at'] and permitted(cursor, self.handle.endpoint, canonical=self.handle.canonical_message_id)):
                     return row['state']
-                cursor.execute("UPDATE qq_official_turn_executions SET checkpoint_json=NULL,state='needs_attention',reason_code=?,updated_at=? WHERE execution_id=?",
-                               (reason, now, self.handle.execution_id))
+                outcome = self._scope_abort(cursor, row, now) if scope_abort else 'needs_attention'
+                if outcome == 'retried':
+                    return outcome
+                state = 'cancelled' if scope_abort else 'needs_attention'
+                cursor.execute("UPDATE qq_official_turn_executions SET checkpoint_json=NULL,state=?,reason_code=?,updated_at=? WHERE execution_id=?",
+                               (state, reason, now, self.handle.execution_id))
                 if turn_id is not None:
                     payload = trace.to_payload() if trace else {}
                     payload.update(failure={"code": reason}, usage_incomplete=True)
-                    cancelled = reason == "turn_cancelled_or_owner_lost" or not permitted(
+                    cancelled = scope_abort or reason == "turn_cancelled_or_owner_lost" or not permitted(
                         cursor, self.handle.endpoint, canonical=self.handle.canonical_message_id,
                         commands=row["execution_kind"] == "command",
                     )
@@ -383,9 +426,17 @@ class OfficialTurnLifecycle:
                             cached_tokens=trace.cached_tokens, turn_id=turn_id, occurred_at=now,
                             transaction_cursor=cursor,
                         )
-                return "needs_attention"
+                return outcome
 
         return await self._calls(run)
+
+
+def enqueue_turn_notice(cursor, outbox, token, row, now, prefix, text):
+    endpoint = EndpointKey.parse(row['endpoint_key'])
+    outbox.enqueue(token, rendered=render_plan(MessageBody((TextNode(0, text),)), endpoint),
+        requester=ActorKey.parse(row['requester_actor_key']), logical_key=prefix + row['execution_id'],
+        source_scope_key=row['scope_key'], source_native_message_id=row['source_native_message_id'],
+        source_canonical_message_id=row['canonical_message_id'], expires_at=now + 300, transaction_cursor=cursor)
 
 
 class OfficialTurnConsumer:
@@ -393,7 +444,7 @@ class OfficialTurnConsumer:
                  orchestrator, command_services, transport_state, usage=None,
                  sender_wake=None, policy=None, clock=time.time,
                  model_timeout_seconds=600, business_services=None, rest_provider=None, file_provider=None,
-                 operations_owners=frozenset(), shutting_down=lambda: False):
+                 operations_owners=frozenset(), shutting_down=lambda: False, observer=None):
         if type(model_timeout_seconds) is not int or not 1 <= model_timeout_seconds <= 3600:
             raise ValueError("invalid_model_timeout")
         self.token, self.store, self.outbox = token, store, outbox
@@ -406,6 +457,7 @@ class OfficialTurnConsumer:
         self.rest_provider = rest_provider
         self.file_provider = file_provider
         self.operations_owners = operations_owners
+        self.observer = observer
         self.shutting_down = shutting_down
 
     @staticmethod
@@ -457,7 +509,7 @@ class OfficialTurnConsumer:
                 cursor, token=self.token, handle=decision.handle, now=now, admission=self.store.admitted,
             )
             checkpoint = None
-            if resuming_execution_id:
+            if resuming_execution_id and row['checkpoint_json'] is not None:
                 checkpoint = json.loads(row['checkpoint_json'])
                 batch_ids, proactive_reason = checkpoint['source']
             elif kind == 'chat' and workspace_owner(inbound.endpoint) not in self.operations_owners:
@@ -536,48 +588,66 @@ class OfficialTurnConsumer:
     async def _run(self, source):
         inbox_id, batch_ids, proactive_reason, mid_turn = self._unpack(source)
         resume = getattr(source, 'resuming_execution_id', None)
+        previous = None
         while True:
             try:
                 decision, inbound, text, checkpoint = await self._calls(self._prepare, inbox_id, batch_ids, proactive_reason, resume)
-                break
             except ScopeLeaseBusy:
                 await asyncio.sleep(1)
-        handle = decision.handle
-        if handle is None:
-            return {'status': decision.state, 'reason': decision.reason}
+                continue
+            except (Exception, ToolLeaseLost) as exc:
+                if previous is None:
+                    raise
+                logger.warning('QQ turn retry preparation failed: %s', type(exc).__name__)
+                return await self._lease_abort(previous)
+            if decision.handle is None:
+                if previous is not None:
+                    return await self._lease_abort(previous)
+                return {'status': decision.state, 'reason': decision.reason}
+            life = self._lifecycle(decision, inbound)
+            result = await self._attempt(life, inbound, text, checkpoint, mid_turn)
+            if result['status'] != 'retried':
+                return result
+            previous, resume = life, life.handle.execution_id
+
+    async def _attempt(self, life, inbound, text, checkpoint, mid_turn):
+        handle = life.handle
         try:
-            args = handle, inbound, text, checkpoint, mid_turn, decision.journal_turn_id
+            args = life, inbound, text, checkpoint, mid_turn
             if handle.execution_kind != 'chat':
                 return await self._execute(*args)
-            return await guarded_wait(self._execute(*args), lambda: self._lease_calls(self._renew, handle),
-                                      timeout=None, interval=TURN_LEASE_SECONDS / 3)
+            result = await guarded_wait(self._execute(*args), lambda: self._lease_calls(self._renew, handle),
+                                        timeout=None, interval=TURN_LEASE_SECONDS / 3)
+            if result['status'] == 'scope_retry_failed':
+                return await self._lease_abort(life, 'scope_retry_failed')
+            return result
         except asyncio.CancelledError:
+            try:
+                await life.close_interrupted('turn_cancelled_or_owner_lost')
+            except (LeaseLost, ExecutionFenceLost):
+                pass
             raise
         except (ScopeLeaseBusy, ToolLeaseLost, LeaseLost):
-            logger.warning("QQ turn stopped: account or permission changed")
-            return {"status": "cancelled"}
+            return await self._lease_abort(life)
         except Exception as error:
             logger.warning("QQ turn error=%s frames=%s", type(error).__name__,
                            [(frame.name, frame.lineno) for frame in traceback.extract_tb(error.__traceback__)[-4:]])
+
+            if life.scope_retry:
+                return await self._lease_abort(life, 'scope_retry_failed')
+            await life.close_interrupted()
 
             def report():
                 now = int(self.clock())
                 with self.outbox.deliveries.transaction() as cursor:
                     row = cursor.execute("SELECT * FROM qq_official_turn_executions WHERE inbox_id=?",
-                                         (inbox_id,)).fetchone()
+                                         (handle.inbox_id,)).fetchone()
                     if row is None or row['execution_revision'] != handle.execution_revision or row['account_fencing_epoch'] != self.token.epoch:
                         return
-                    endpoint, actor = EndpointKey.parse(row["endpoint_key"]), ActorKey.parse(row["requester_actor_key"])
-                    if not permitted(cursor, endpoint, canonical=row["canonical_message_id"],
+                    if not permitted(cursor, handle.endpoint, canonical=row["canonical_message_id"],
                                      commands=row["execution_kind"] == "command"):
                         return
-                    self.outbox.enqueue(
-                        self.token, rendered=render_plan(MessageBody((TextNode(0, "这次处理失败了，请再试一次。"),)), endpoint),
-                        requester=actor, logical_key="turn-error:" + row["execution_id"],
-                        source_scope_key=row["scope_key"], source_native_message_id=row["source_native_message_id"],
-                        source_canonical_message_id=row["canonical_message_id"],
-                        expires_at=now + 300, transaction_cursor=cursor,
-                    )
+                    enqueue_turn_notice(cursor, self.outbox, self.token, row, now, 'turn-error:', '这次处理失败了，请再试一次。')
                     if row["journal_turn_id"] is not None:
                         self.journal.finish_turn(row["journal_turn_id"], status="crashed", final_text="",
                                                  finished_at=now, transaction_cursor=cursor)
@@ -593,6 +663,19 @@ class OfficialTurnConsumer:
             if handle.execution_kind == 'chat':
                 await self._calls(self._release, handle)
 
+    async def _lease_abort(self, life, reason='scope_lease_lost'):
+        try:
+            outcome = await life.close_interrupted(reason, scope_abort=life.handle.execution_kind == 'chat')
+        except (ExecutionFenceLost, LeaseLost):
+            outcome = 'abandoned'
+        if outcome not in {'retried', 'notified'}:
+            outcome = 'abandoned'
+        observe(self.observer, 'turn_abort', outcome)
+        logger.warning('QQ turn lease lost: %s', outcome)
+        if outcome == 'notified':
+            life.platform.wake()
+        return {'status': 'retried' if outcome == 'retried' else 'cancelled'}
+
     def _renew(self, handle):
         now = int(self.clock())
         with self.outbox.deliveries.transaction() as cursor:
@@ -605,14 +688,15 @@ class OfficialTurnConsumer:
             cursor.execute('UPDATE scope_leases SET expires_at=0 WHERE scope_key=? AND lease_owner=? AND lease_generation=?',
                            (handle.scope_key, self.token.holder_id, handle.lease_generation))
 
-    async def _execute(self, handle, inbound, text, checkpoint, mid_turn, journal_turn_id):
-        admission = self.store.admitted
+    def _lifecycle(self, decision, inbound):
+        handle, admission = decision.handle, self.store.admitted
         life = OfficialTurnLifecycle(
             token=self.token, handle=handle, admission=admission,
             transactions=self.outbox.deliveries, journal=self.journal,
             database_calls=self._calls, usage=self.usage, clock=self.clock, shutting_down=self.shutting_down,
         )
-        life.journal_turn_id = journal_turn_id
+        life.journal_turn_id = decision.journal_turn_id
+        life.scope_retry = decision.reason == 'scope_retried'
         binding = ExecutionBinding(self.token, handle, admission)
         platform = OfficialTurnPlatform(
             inbound, execution=binding, outbox=self.outbox, database_calls=self._calls,
@@ -621,70 +705,63 @@ class OfficialTurnConsumer:
             file_provider=self.file_provider,
         )
         life.platform = platform
+        return life
+
+    async def _execute(self, life, inbound, text, checkpoint, mid_turn):
+        platform, handle = life.platform, life.handle
         if await platform.ready(inbound.endpoint) is not None:
+            await life.assert_current()
             raise RuntimeError("official_turn_platform_not_ready")
-        try:
-            if handle.execution_kind == "command":
-                async def admitted(_inbound):
-                    await life.assert_current()
-                    return True
+        if handle.execution_kind == "command":
+            async def admitted(_inbound):
+                await life.assert_current()
+                return True
 
-                async def before_effect(_name, _inbound):
-                    def begin():
-                        with self.outbox.deliveries.transaction() as cursor:
-                            begin_execution(cursor, token=self.token, handle=handle,
-                                            now=int(self.clock()), admission=admission, journal_turn_id=None)
-                    await self._calls(begin)
+            async def before_effect(_name, _inbound):
+                def begin():
+                    with self.outbox.deliveries.transaction() as cursor:
+                        begin_execution(cursor, token=self.token, handle=handle,
+                                        now=int(self.clock()), admission=life.admission, journal_turn_id=None)
+                await self._calls(begin)
 
-                services = self.command_services(life, inbound) if callable(self.command_services) else self.command_services
-                result = await route_command(
-                    text, inbound, services=services, admission=admitted, before_effect=before_effect,
-                    services_factory=(lambda: self.business_services(life, inbound, platform, services))
-                    if self.business_services is not None else None,
-                )
-                if result.kind != "reply" or result.result is None:
-                    await life.interrupted(turn_id=None, reason="command_route_suppressed")
-                    return {"status": "suppressed"}
-                await life.finish(turn_id=None, status="succeeded", trace=None,
-                                  final_text=result.result.text, error_code="", scope_key=inbound.scope.key)
+            services = self.command_services(life, inbound) if callable(self.command_services) else self.command_services
+            result = await route_command(
+                text, inbound, services=services, admission=admitted, before_effect=before_effect,
+                services_factory=(lambda: self.business_services(life, inbound, platform, services))
+                if self.business_services is not None else None,
+            )
+            if result.kind != "reply" or result.result is None:
+                await life.close_interrupted("command_route_suppressed")
+                return {"status": "suppressed"}
+            await life.finish(turn_id=None, status="succeeded", trace=None,
+                              final_text=result.result.text, error_code="", scope_key=inbound.scope.key)
+        else:
+            if workspace_owner(handle.endpoint) in self.operations_owners:
+                extra_kwargs = dict(final_stream_sink=ReplyStream(platform), final_stream_state=FinalStreamState())
             else:
-                if workspace_owner(handle.endpoint) in self.operations_owners:
-                    extra_kwargs = dict(final_stream_sink=ReplyStream(platform), final_stream_state=FinalStreamState())
-                else:
-                    # A streamed fragment cannot be taken back if the model dies before its final checkpoint.
-                    extra_kwargs = dict(checkpoint_state=checkpoint['loop'], checkpoint_sink=lambda state: life.save_checkpoint(state, checkpoint['source']),
-                                        idempotency_key_prefix=f'turn:{handle.execution_id}')
-                if mid_turn is not None:
-                    async def feedback_provider():
-                        notes: list[str] = []
-                        for info in self.orchestrator.running_tasks.list_for_endpoint(handle.endpoint):
-                            notes.extend(self.orchestrator.running_tasks.drain_feedback(info.task_id))
-                        end = next((i for i, item in enumerate(mid_turn.pending) if getattr(item, 'resuming_execution_id', None)), len(mid_turn.pending))
-                        queued = mid_turn.pending[:end]
-                        del mid_turn.pending[:end]
-                        if queued:
-                            merged_lines = await self._calls(self._drain_mid_turn_lines, handle, queued)
-                            if merged_lines:
-                                notes.append("[新消息]\n" + "\n".join(merged_lines))
-                        return notes
-                    extra_kwargs["feedback_provider"] = feedback_provider
-                seconds = min(self.model_timeout_seconds, max(0, handle.deadline_at - self.clock()))
-                async with asyncio.timeout(seconds):
-                    await self.orchestrator.run(
-                        inbound, platform, text, durable_lifecycle=life,
-                        **extra_kwargs,
-                    )
-        except asyncio.CancelledError:
-            raise
-        except BaseException:
-            try:
-                await life.interrupted(
-                    turn_id=None if handle.execution_kind == "command" else life.journal_turn_id,
-                    reason="consumer_execution_interrupted",
+                # A streamed fragment cannot be taken back if the model dies before its final checkpoint.
+                extra_kwargs = dict(checkpoint_state=checkpoint['loop'], checkpoint_sink=lambda state: life.save_checkpoint(state, checkpoint['source']),
+                                    idempotency_key_prefix=f'turn:{handle.execution_id}')
+            if mid_turn is not None:
+                async def feedback_provider():
+                    notes: list[str] = []
+                    for info in self.orchestrator.running_tasks.list_for_endpoint(handle.endpoint):
+                        notes.extend(self.orchestrator.running_tasks.drain_feedback(info.task_id))
+                    end = next((i for i, item in enumerate(mid_turn.pending) if getattr(item, 'resuming_execution_id', None)), len(mid_turn.pending))
+                    queued = mid_turn.pending[:end]
+                    del mid_turn.pending[:end]
+                    if queued:
+                        merged_lines = await self._calls(self._drain_mid_turn_lines, handle, queued)
+                        if merged_lines:
+                            notes.append("[新消息]\n" + "\n".join(merged_lines))
+                    return notes
+                extra_kwargs["feedback_provider"] = feedback_provider
+            seconds = min(self.model_timeout_seconds, max(0, handle.deadline_at - self.clock()))
+            async with asyncio.timeout(seconds):
+                await self.orchestrator.run(
+                    inbound, platform, text, durable_lifecycle=life,
+                    **extra_kwargs,
                 )
-            except BaseException:
-                pass
-            raise
         return {"status": life.delivery_outcome}
 
 
@@ -798,7 +875,7 @@ def build_turn_consumer(runtime, token, app):
 
     from .business_commands import build_business_services
     return OfficialTurnConsumer(
-        operations_owners=app.settings.sandbox_operations_owners,
+        operations_owners=app.settings.sandbox_operations_owners, observer=getattr(runtime, 'observer', None),
         shutting_down=lambda: runtime._stopping or runtime._gateway is None,
         token=token, store=runtime.store, outbox=runtime.outbox, journal=runtime.journal,
         database_calls=runtime._calls, lease_calls=runtime._lease_calls,

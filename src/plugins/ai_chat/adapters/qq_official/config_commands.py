@@ -13,7 +13,7 @@ def command(runtime,life,app):
         except ValueError:
             return CommandResult('syntax','## 用法\n\n- `/config`：查看所有配置及范围\n- `/config <名称>`：查看一项配置\n- `/config <名称> <值或default>`：设置或恢复默认值\n\n布尔值用 `on` / `off`。')
         def execute():
-            with life.effect_scope(inbound) as cursor:
+            with life.effect_scope(inbound, lock_account=value is not None) as cursor:
                 if value is not None:
                     now = int(runtime.store.clock())
                     role = source_role(cursor,inbound.endpoint,inbound.actor,life.handle.canonical_message_id,now=now)

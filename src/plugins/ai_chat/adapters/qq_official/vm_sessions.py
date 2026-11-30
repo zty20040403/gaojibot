@@ -58,8 +58,9 @@ class VMSessions:
     def __init__(self, transaction, lease, *, private_admission, clock=time.time):
         self.transaction,self.lease,self.private_admission,self.clock = transaction,lease,private_admission,clock
 
-    def _route(self, cursor, endpoint):
-        assert_epoch(cursor,self.lease)
+    def _route(self, cursor, endpoint, *, rotate=False):
+        # An action's shared fence keeps its authenticated VM token current until commit.
+        assert_epoch(cursor,self.lease,for_update=rotate)
         if not isinstance(endpoint,EndpointKey) or endpoint.account.key!=self.lease.account_key:
             raise PermissionError('vm_endpoint_unavailable')
         row = cursor.execute('SELECT * FROM qq_official_endpoints WHERE endpoint_key=? FOR UPDATE',
@@ -94,7 +95,7 @@ class VMSessions:
             raise ValueError('invalid_vm_boot') from None
         token,now = 'gvm_'+secrets.token_urlsafe(32),int(self.clock())
         with self.transaction() as cursor:
-            route = self._route(cursor,endpoint)
+            route = self._route(cursor,endpoint,rotate=True)
             if (route['generation'],route['route_epoch'])!=expected_route:
                 raise PermissionError('vm_route_replaced')
             row = cursor.execute('''INSERT INTO qq_official_vm_sessions
@@ -116,7 +117,7 @@ class VMSessions:
         be undone this way; the lifecycle must explicitly issue a new token.
         """
         with self.transaction() as cursor:
-            route = self._route(cursor,endpoint)
+            route = self._route(cursor,endpoint,rotate=True)
             if (route['generation'],route['route_epoch'])!=expected_route:
                 raise PermissionError('vm_route_replaced')
             row = cursor.execute('SELECT * FROM qq_official_vm_sessions WHERE endpoint_key=?',(endpoint.key,)).fetchone()
@@ -131,7 +132,7 @@ class VMSessions:
     def discard(self, current):
         """A failed install must not revoke a newer successful installation."""
         with self.transaction() as cursor:
-            assert_epoch(cursor,self.lease)
+            assert_epoch(cursor,self.lease,for_update=True)
             if current.endpoint.account.key!=self.lease.account_key:
                 raise PermissionError('vm_endpoint_unavailable')
             cursor.execute('''UPDATE qq_official_vm_sessions SET revoked_at=?,updated_at=?
@@ -169,7 +170,7 @@ class VMSessions:
     def revoke_vm(self, sandbox_id, *, idle_owner=None):
         """Check active owner jobs and revoke in one account transaction."""
         with self.transaction() as cursor:
-            assert_epoch(cursor,self.lease)
+            assert_epoch(cursor,self.lease,for_update=True)
             if idle_owner is not None:
                 agents = cursor.execute("SELECT DISTINCT endpoint_key FROM background_jobs WHERE account_key=? AND state IN ('queued','running')",
                     (self.lease.account_key,)).fetchall()
@@ -182,7 +183,7 @@ class VMSessions:
 
     def revoke(self, endpoint):
         with self.transaction() as cursor:
-            assert_epoch(cursor,self.lease)
+            assert_epoch(cursor,self.lease,for_update=True)
             if endpoint.account.key!=self.lease.account_key:
                 raise PermissionError('vm_endpoint_unavailable')
             cursor.execute('''UPDATE qq_official_vm_sessions SET revoked_at=?,updated_at=? WHERE endpoint_key=?''',

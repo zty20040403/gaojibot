@@ -29,7 +29,7 @@ from .inbox import OfficialInboxStore
 from .keys import account_job_kind
 from .lease import (
     DedicatedAccountLease, LeaseLost, LeaseRetryable, LeaseUnavailable,
-    advisory_key_for, assert_epoch, transient_database_error,
+    assert_epoch, transient_database_error,
 )
 from .identity_store import observe_ready, observe_self_api, snapshot
 from .send_store import OfficialSendStore
@@ -682,9 +682,8 @@ class OfficialRuntime:
                     self.agent_service = None
 
     def _recover_interrupted_turns(self, token):
-        from src.plugins.ai_chat.message_ir import MessageBody, TextNode
         from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
-        from .renderer import render_plan
+        from .turns import enqueue_turn_notice
         from .conversation_control import permitted
 
         from ...background_tools import workspace_owner
@@ -725,11 +724,7 @@ class OfficialRuntime:
                         conversation_generation=row['conversation_generation'], resuming_execution_id=row['execution_id']))
                     continue
                 if endpoint.key not in notified and admitted:
-                    self.outbox.enqueue(token, rendered=render_plan(MessageBody((TextNode(0, notice),)), endpoint),
-                        requester=actor, logical_key='restart:' + row['execution_id'],
-                        source_scope_key=row['scope_key'], expires_at=now + 300,
-                        source_native_message_id=row['source_native_message_id'],
-                        source_canonical_message_id=row['canonical_message_id'], transaction_cursor=cursor)
+                    enqueue_turn_notice(cursor, self.outbox, token, row, now, 'restart:', notice)
                     notified.add(endpoint.key)
                 if row['journal_turn_id'] is not None:
                     self.journal.finish_turn(row['journal_turn_id'], status='crashed',
@@ -788,22 +783,7 @@ class OfficialRuntime:
         if self._stopping:
             return False
 
-        def unpause():
-            with self.store.transaction() as cursor:
-                # A lost connection can leave diagnostic holder columns behind.
-                # The actual advisory lock, across schemas, proves nobody owns
-                # the account before this trusted action clears that stale row.
-                locked = cursor.execute("SELECT pg_try_advisory_xact_lock(?) AS acquired",
-                    (advisory_key_for(self.loaded.account),)).fetchone()
-                if not locked["acquired"]:
-                    return False
-                cursor.execute("""UPDATE qq_official_accounts SET gateway_state='idle',pause_reason=NULL,
-                    holder_id=NULL,lock_backend_pid=NULL,config_revision=config_revision+1,updated_at=?
-                    WHERE account_key=? AND enabled=TRUE""",
-                    (int(self.store.clock()), self.loaded.account.key))
-                return cursor.rowcount == 1
-
-        if not await self._calls(unpause):
+        if not await self._calls(self.store.unpause, self.loaded.account):
             return False
         self._resume.set()
         return True

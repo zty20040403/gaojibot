@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 import os
 from pathlib import Path
+from time import monotonic, sleep
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,7 +16,13 @@ import psycopg
 from psycopg import sql
 
 from src.bot_storage.database import DatabaseError
-from src.plugins.ai_chat.platform_types import AccountKey, EndpointKey
+from src.plugins.ai_chat.adapters.qq_official import identity_store
+from src.plugins.ai_chat.adapters.qq_official.authority import OwnerAuthority
+from src.plugins.ai_chat.adapters.qq_official.binding import BindingContext, BindingReducer, parse_binding_command
+from src.plugins.ai_chat.adapters.qq_official.inbox import OfficialInboxStore
+from src.plugins.ai_chat.adapters.qq_official.vm_sessions import VMSessions
+from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
+from src.qq_official.gateway import GatewayCheckpoint
 from tests.postgres_fixture import postgres_for_test
 
 from src.plugins.ai_chat.adapters.qq_official.lease import (
@@ -195,20 +203,119 @@ class LeaseTests(_LeaseFixture):
         with self.assertRaises(LeaseUnavailable):
             self.lease().acquire()
 
-    def test_short_fenced_transaction_serializes_takeover_after_backend_death(self):
+    def wait_for_block(self, monitor, reader_pid):
+        deadline = monotonic() + 1
+        while monotonic() < deadline:
+            row = monitor.execute('SELECT query FROM pg_stat_activity WHERE %s=ANY(pg_blocking_pids(pid))',
+                                  (reader_pid,)).fetchone()
+            if row:
+                return row[0]
+            sleep(0.005)
+        self.fail('writer did not wait for the active fence')
+
+    def test_shared_fences_hold_epoch_until_last_commit(self):
+        token = self.lease().acquire()
+        successor = self.lease()
+        with ThreadPoolExecutor(1) as pool, psycopg.connect(self.database.dsn, autocommit=True) as monitor:
+            with self.tx() as first:
+                first_pid = first.execute('SELECT pg_backend_pid()').fetchone()[0]
+                assert_epoch(first, token)
+                with self.tx() as second, self.tx() as third:
+                    for cursor in (second, third):
+                        cursor.execute("SET LOCAL lock_timeout = '150ms'")
+                        assert_epoch(cursor, token)
+                    monitor.execute("SET lock_timeout = '150ms'")
+                    # A non-key UPDATE must block too (FOR KEY SHARE would be insufficient).
+                    with self.assertRaises(psycopg.errors.LockNotAvailable):
+                        monitor.execute(sql.SQL('UPDATE {}.qq_official_accounts SET fencing_epoch=fencing_epoch+1 WHERE account_key=%s')
+                                        .format(sql.Identifier(self.database.schema)), (self.account.key,))
+                    self.assertTrue(monitor.execute('SELECT pg_terminate_backend(%s,1000)', (token.backend_pid,)).fetchone()[0])
+                    takeover = pool.submit(successor.acquire)
+                self.wait_for_block(monitor, first_pid)
+            replacement = takeover.result(timeout=2)
+        self.assertEqual(replacement.epoch, token.epoch + 1)
+        with self.tx() as cursor:
+            with self.assertRaises(LeaseLost):
+                assert_epoch(cursor, token, for_update=True)
+            assert_epoch(cursor, replacement)
+
+    def test_account_writers_wait_at_first_fence_then_commit(self):
         lease = self.lease()
         token = lease.acquire()
-        with self.tx() as cursor:
-            assert_epoch(cursor, token)
-            with psycopg.connect(self.database.dsn, autocommit=True) as contender:
-                self.assertTrue(contender.execute("SELECT pg_terminate_backend(%s,1000)", (token.backend_pid,)).fetchone()[0])
-                # No timed sleep: NOWAIT proves the old transaction retains the
-                # account-row lock even though its separate session lock died.
-                with self.assertRaises(psycopg.errors.LockNotAvailable):
-                    contender.execute(sql.SQL("SELECT account_key FROM {}.qq_official_accounts WHERE account_key=%s FOR UPDATE NOWAIT")
-                                      .format(sql.Identifier(self.database.schema)), (self.account.key,))
-        replacement = self.lease().acquire()
-        self.assertEqual(replacement.epoch, token.epoch + 1)
+        authority = OwnerAuthority(account=self.account, owner_c2c_ids=('TEST_OWNER',))
+        reducer = BindingReducer(b'TEST_PEPPER_' * 3, authority=authority, epoch_guard=assert_epoch)
+        store = OfficialInboxStore(self.database, binding=reducer)
+        self.addCleanup(store.close)
+
+        store_transaction = store.transaction
+
+        @contextmanager
+        def tx():
+            with store_transaction() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '2s'")
+                yield cursor
+
+        store.transaction = tx
+        def run(operation, *args, **kwargs):
+            with tx() as cursor:
+                return operation(cursor, *args, **kwargs)
+
+        private = EndpointKey(self.account, 'private', 'TEST_OWNER')
+        group = EndpointKey(self.account, 'group', 'TEST_GROUP')
+        with tx() as cursor:
+            for endpoint in (private, group):
+                cursor.execute('''INSERT INTO qq_official_endpoints(endpoint_key,account_key,kind,native_conversation_id,
+                    canonical_scope_key,membership_state,created_at,updated_at) VALUES (?,?,?,?,?,'present',1,1)''',
+                    (endpoint.key, self.account.key, endpoint.kind, endpoint.native_conversation_id, endpoint.scope.key))
+        owner = BindingContext(private, ActorKey(self.account,'c2c_user','','TEST_OWNER'), 'TEST_PRIVATE_RECEIPT', 101)
+        member = BindingContext(group, ActorKey(self.account,'group_member','TEST_GROUP','TEST_MEMBER'), 'TEST_GROUP_RECEIPT', 101)
+        session = 'TEST_SESSION'
+        frame = {'op':0,'s':0,'t':'READY','d':{'session_id':session,'user':{'id':'TEST_BOT'}}}
+        with ThreadPoolExecutor(1) as pool, psycopg.connect(self.database.dsn, autocommit=True) as monitor:
+            def behind_reader(operation, *args, lock='FOR UPDATE OF a', **kwargs):
+                with self.tx() as reader:
+                    assert_epoch(reader, token)
+                    pid = reader.execute('SELECT pg_backend_pid()').fetchone()[0]
+                    pending = pool.submit(operation, *args, **kwargs)
+                    # Waiting at a later UPDATE means this writer could deadlock with another upgrading writer.
+                    self.assertIn(lock, self.wait_for_block(monitor, pid))
+                return pending.result(timeout=3)
+
+            with self.tx() as reader:
+                assert_epoch(reader, token)
+                store.ensure_account(self.account)  # INSERT ... ON CONFLICT DO NOTHING
+                self.assertTrue(lease.probe())
+                self.assertFalse(store.unpause(self.account))  # advisory lock still owned
+            def resume_after_disconnect():
+                lease._connection.close()
+                return store.unpause(self.account)
+            self.assertTrue(behind_reader(resume_after_disconnect, lock='UPDATE qq_official_accounts'))
+            lease = self.lease()
+            token = lease.acquire()
+            behind_reader(lease.close, lock='UPDATE ')
+            self.assertFalse(lease.lost)
+            lease = self.lease()
+            token = lease.acquire()
+            behind_reader(store.apply_configuration, token)
+            behind_reader(store.accept, frame, token=token, session_id=session)
+            behind_reader(store.checkpoint_callback, token, GatewayCheckpoint(session, 1))
+            behind_reader(store.checkpoint_callback, token, None)
+            behind_reader(run, identity_store.observe_ready, token, frame, 101)
+            behind_reader(run, identity_store.observe_self_api, token, {'id':'TEST_BOT'}, 102)
+            issued = behind_reader(run, reducer.apply, context=owner, command=parse_binding_command('/绑定群'), lease_token=token)
+            consumed = behind_reader(run, reducer.consume_owner_code, context=member, code=issued.effect.code, lease_token=token)
+            self.assertEqual(consumed.status, 'confirmed')
+            issued = behind_reader(run, reducer.issue_owner_code, context=owner, lease_token=token)
+            behind_reader(run, reducer.cancel_owner_code, account=self.account, code_hmac=issued.effect.code_hmac, lease_token=token)
+            vm = VMSessions(tx, token, private_admission=store.admitted)
+            boot = '00000000-0000-4000-8000-000000000001'
+            issued = behind_reader(vm.issue, private, 's123456', boot, expected_route=(1,1))
+            behind_reader(vm.resume, private, 's123456', {'boot_id':boot, 'token_hash':issued.source.token_hash}, expected_route=(1,1))
+            behind_reader(vm.discard, issued.source)
+            behind_reader(vm.revoke, private)
+            behind_reader(vm.revoke_vm, 's123456')
+            behind_reader(store.pause, token, 'test_pause')
+        self.assertFalse(lease.probe())
 
     def test_connection_error_and_fence_errors_are_sanitized(self):
         leak = "password=SECRET_CREDENTIAL account=TEST_PRIVATE"

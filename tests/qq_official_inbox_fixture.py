@@ -94,7 +94,8 @@ class QQOfficialIngestTests(unittest.TestCase):
                     received + 86400, received, received))
         return inbox
 
-    def guard(self, cursor, token):
+    def guard(self, cursor, token, *, for_update):
+        self.assertTrue(for_update)
         row = cursor.execute("""SELECT fencing_epoch,enabled FROM qq_official_accounts
             WHERE account_key=? FOR UPDATE""", (token.account_key,)).fetchone()
         if row is None or not row["enabled"] or row["fencing_epoch"] != token.epoch:

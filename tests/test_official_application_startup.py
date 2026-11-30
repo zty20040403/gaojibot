@@ -70,6 +70,19 @@ class CommonWorkerTests(unittest.IsolatedAsyncioTestCase):
         await start_background_tasks(context,maintenance=SimpleNamespace())
         self.assertEqual(starts,['durable-jobs'])
 
+    async def test_observability_starts_database_sampler_with_owned_call_path(self):
+        context=self.context([],database=object(),db_call=object())
+        context.settings.observability_enabled=True
+        context.background_tasks.start=Mock()
+        monitor=AsyncMock()
+        with patch('src.plugins.ai_chat.application_workers.monitor_database_health',monitor):
+            await start_background_tasks(context,maintenance=SimpleNamespace())
+            name,factory=context.background_tasks.start.call_args_list[1].args
+            self.assertEqual(name,'database-health')
+            await factory()
+        from src.plugins.ai_chat.observability import telemetry
+        monitor.assert_awaited_once_with(context.database,context.db_call,telemetry.registry)
+
     async def test_asgi_lifespan_owns_exact_start_close(self):
         from src.plugins.ai_chat.application_runtime import create_application
         runtime=SimpleNamespace(start=AsyncMock(),close=AsyncMock())

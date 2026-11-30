@@ -6,6 +6,7 @@ import asyncio
 
 from src.bot_storage import DatabaseError
 
+from .database_metrics import monitor_database_health
 from .observability import telemetry
 from .runtime import AppContext
 
@@ -22,6 +23,9 @@ async def start_background_tasks(context: AppContext, *, maintenance) -> None:
             )
     if context.settings.observability_enabled:
         context.background_tasks.start("event-loop-lag", telemetry.monitor_event_loop)
+        if context.database is not None:
+            context.background_tasks.start("database-health", lambda: monitor_database_health(
+                context.database, context.db_call, telemetry.registry))
     if context.local_model is not None:
         context.background_tasks.start(
             "local-model-health", context.local_model.run_forever

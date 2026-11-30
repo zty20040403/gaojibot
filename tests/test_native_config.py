@@ -1,4 +1,6 @@
 """Actual command consumer factory, original role evidence and durable replies."""
+import asyncio
+from contextlib import contextmanager
 import json
 from types import SimpleNamespace
 import unittest
@@ -36,6 +38,33 @@ class NativeConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await consumer(self.f.job))['status'],'handed_off')
         self.assertEqual(self.f.query("SELECT * FROM admin_audit_log WHERE action='conversation.config'"),audits)
         return self.f.query('SELECT manifest_json FROM delivery_plans')[0]['manifest_json'],audits
+
+    async def test_config_writer_waits_at_exclusive_fence_before_reading_execution(self):
+        original = self.deliveries.transaction
+
+        @contextmanager
+        def timed_transaction():
+            with original() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '2s'")
+                yield cursor
+
+        self.deliveries.transaction = timed_transaction
+        with self.f.tx() as reader:
+            turns.assert_epoch(reader, self.f.token)
+            pid = reader.execute('SELECT pg_backend_pid()').fetchone()[0]
+            task = asyncio.create_task(self.exercise('/config image_daily_limit 0', role='admin'))
+            deadline = asyncio.get_running_loop().time() + 1
+            blocked = []
+            while asyncio.get_running_loop().time() < deadline:
+                blocked = self.f.query('SELECT query FROM pg_stat_activity WHERE ?=ANY(pg_blocking_pids(pid))', (pid,))
+                if blocked:
+                    break
+                await asyncio.sleep(0.005)
+        text, audits = await task
+        self.assertTrue(blocked, 'config writer did not wait for the fence')
+        self.assertIn('FOR UPDATE OF a', blocked[0]['query'])
+        self.assertIn('已保存', text)
+        self.assertEqual(len(audits), 1)
 
     async def test_member_can_read_fixed_settings_without_mutation(self):
         text,audits = await self.exercise('/config')

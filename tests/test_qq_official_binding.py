@@ -40,7 +40,8 @@ class OfficialBindingTests(unittest.TestCase):
         finally:
             connection.close()
     @staticmethod
-    def guard(cursor, token):
+    def guard(cursor, token, *, for_update):
+        assert for_update
         row = cursor.execute('SELECT fencing_epoch FROM qq_official_accounts WHERE account_key=? FOR UPDATE', (token.account_key,)).fetchone()
         if row is None or row['fencing_epoch'] != token.epoch:
             raise BindingEpochLost('Lost test lease')

@@ -74,7 +74,8 @@ def _locally_current(token: LeaseToken) -> bool:
         return _issued.get(token.holder_id) is token
 
 
-def assert_epoch(cursor: StoreCursor, token: LeaseToken) -> None:
+def assert_epoch(cursor: StoreCursor, token: LeaseToken, *, for_update: bool = False) -> None:
+    """Transactions needing an exclusive account lock must request it on their first fence."""
     if not _locally_current(token):
         raise LeaseLost("Official account lease is no longer valid")
     high, low = _lock_parts(token.advisory_key)
@@ -87,7 +88,7 @@ def assert_epoch(cursor: StoreCursor, token: LeaseToken) -> None:
                     AND l.classid::bigint=? AND l.objid::bigint=? AND l.objsubid=1
                     AND l.database=(SELECT d.oid FROM pg_catalog.pg_database d
                         WHERE d.datname=pg_catalog.current_database()))
-            FOR UPDATE OF a""",
+            """ + ("FOR UPDATE OF a" if for_update else "FOR SHARE OF a"),
             (token.account_key, token.epoch, token.holder_id, token.backend_pid, high, low)).fetchone()
     except Exception:
         raise LeaseLost("Official account fence could not be checked") from None

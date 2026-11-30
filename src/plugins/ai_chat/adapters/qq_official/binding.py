@@ -103,7 +103,7 @@ class BindingReducer:
 
     def _guard(self, cursor, token, account: AccountKey) -> None:
         # A lost fence is not a normal denial: Tx A must roll back completely.
-        if self._epoch_guard(cursor, token) is False:
+        if self._epoch_guard(cursor, token, for_update=True) is False:
             raise BindingEpochLost("Binding account lease was lost")
         if getattr(token, "account_key", None) != account.key:
             raise BindingEpochLost("Binding account lease does not match")

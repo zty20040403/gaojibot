@@ -56,6 +56,23 @@ class MessageVectorWorkerTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         self.worker = MessageVectorWorker(self.runtime,self.token)
         self.assertEqual(await self.worker.worker.run_once(),0)
 
+    async def test_takeover_drains_legacy_and_current_jobs_without_duplicate_embedding(self):
+        self.message(label='TEST_LEGACY'); legacy, = self.worker.catalog.enqueue(self.endpoint)
+        self.message(label='TEST_CURRENT'); current, = self.worker.catalog.enqueue(self.endpoint)
+        self.assertNotIn('account_epoch',current.payload)
+        self.query('UPDATE durable_jobs SET payload_json=?, idempotency_key=? WHERE job_id=?',
+            (json.dumps({**legacy.payload,'account_epoch':self.token.epoch}), 'semantic.message.v1:TEST_LEGACY',legacy.job_id))
+        self.account_lease.close(); self.account_lease = self.lease(); token = self.account_lease.acquire()
+        self.assertGreater(token.epoch,self.token.epoch)
+        self.worker = MessageVectorWorker(self.runtime,token)
+        for _ in range(2):
+            self.assertEqual(self.worker.catalog.enqueue(self.endpoint),[])
+            self.assertEqual(await self.worker.worker.run_once(),1)
+        self.assertEqual(self.worker.catalog.enqueue(self.endpoint),[])
+        self.assertEqual(len(self.requests),2)
+        self.assertEqual([row['status'] for row in self.query('SELECT status FROM durable_jobs')],['succeeded']*2)
+        self.assertEqual(len(self.query('SELECT source_handle FROM semantic_documents')),2)
+
     async def test_provider_waiting_after_stop_start_cannot_save_or_repeat_the_original_job(self):
         self.prepare()
         async def revoke():

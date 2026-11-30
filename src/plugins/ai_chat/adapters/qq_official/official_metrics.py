@@ -11,6 +11,7 @@ STATES = {
     'inbox': frozenset(('pending','processed','quarantined','revoked','skipped','duplicate','control','accepted')),
     'ingest': frozenset(('processed','deferred','skipped','quarantined','revoked','duplicate')),
     'send': frozenset(('started','accepted','confirmed_no','unknown')),
+    'turn_abort': frozenset(('retried','notified','abandoned')),
     'rate': frozenset(('admitted','expired','preempted')),
     'cleanup': frozenset(('completed','failed')),
     'migration': frozenset(('plan','freeze','drain','switch','verify','complete','rollback','prepare','activate','other')),
@@ -28,6 +29,8 @@ class OfficialMetrics:
     def __init__(self, registry):
         self.events = Counter('gaoji_qq_official_events_total','Observed official boundary events.',
             ('boundary','result'),registry=registry)
+        self.turn_aborts = Counter('gaoji_qq_official_turn_aborts_total','Turns interrupted by lease loss.',
+            ('outcome',),registry=registry)
         self.sends = Counter('gaoji_qq_official_send_total','Message send attempts and outcomes.',
             ('mode','result'),registry=registry)
         self.duration = Histogram('gaoji_qq_official_send_seconds','Physical message request duration.',
@@ -46,7 +49,9 @@ class OfficialMetrics:
         if boundary not in STATES:
             return
         result = finite(result, STATES[boundary])
-        if boundary == 'migration':
+        if boundary == 'turn_abort':
+            self.turn_aborts.labels(result).inc()
+        elif boundary == 'migration':
             self.migration_failures.labels(result).inc()
         elif boundary == 'send':
             mode = finite(mode,KINDS,'unknown')

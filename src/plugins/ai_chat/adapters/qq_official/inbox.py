@@ -26,7 +26,7 @@ from .binding import BindingCommand, BindingContext, BindingDecision, BindingRed
 from .codec import DecodedMessage, RejectedMessage, decode_message
 from .conversation_control import ingest as ingest_control
 from .input_normalization import normalize_input, retired_approval_input
-from .lease import LeaseToken, assert_epoch
+from .lease import LeaseToken, advisory_key_for, assert_epoch
 from .proactive_ingress import record_group_activity
 
 
@@ -194,7 +194,8 @@ def record_pending_inbox(
 ) -> IngestResult:
     """Record a pending inbox event into the ledger inside the caller's transaction."""
     timestamp = int(time.time()) if now is None else now
-    epoch_guard(cursor, lease_token)
+    # A pending /stop, /start or /kill takes the exclusive account lock in ingest_control.
+    epoch_guard(cursor, lease_token, for_update=True)
     account = AccountKey.parse(lease_token.account_key)
     row = cursor.execute("SELECT * FROM qq_official_inbound_events WHERE inbox_id=? AND account_key=?",
                          (inbox_id, account.key)).fetchone()
@@ -313,7 +314,7 @@ class OfficialInboxStore:
         if token.account_key != self.authority.account.key:
             raise ValueError('Owner configuration does not match the leased account')
         with self.transaction() as cursor:
-            self.epoch_guard(cursor, token)
+            self.epoch_guard(cursor, token, for_update=True)
             self.authority.apply_trusted_config(cursor)
 
     def admitted(self, cursor, endpoint: EndpointKey, actor: ActorKey) -> bool:
@@ -340,7 +341,7 @@ class OfficialInboxStore:
 
     def checkpoint_callback(self, token, checkpoint: GatewayCheckpoint | None):
         with self.transaction() as cursor:
-            self.epoch_guard(cursor, token)
+            self.epoch_guard(cursor, token, for_update=True)
             if checkpoint is None:
                 previous = cursor.execute("SELECT session_id FROM qq_official_accounts WHERE account_key=?",
                                           (token.account_key,)).fetchone()
@@ -361,9 +362,20 @@ class OfficialInboxStore:
         if not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
             raise ValueError("Invalid official pause reason")
         with self.transaction() as cursor:
-            self.epoch_guard(cursor, token)
+            self.epoch_guard(cursor, token, for_update=True)
             cursor.execute("""UPDATE qq_official_accounts SET gateway_state='paused',pause_reason=?,updated_at=?
                 WHERE account_key=?""", (reason, int(self.clock()), token.account_key))
+
+    def unpause(self, account):
+        with self.transaction() as cursor:
+            # A lost session can leave stale holder columns. The advisory lock proves no live owner exists.
+            locked = cursor.execute('SELECT pg_try_advisory_xact_lock(?)', (advisory_key_for(account),)).fetchone()[0]
+            if not locked:
+                return False
+            cursor.execute("""UPDATE qq_official_accounts SET gateway_state='idle',pause_reason=NULL,
+                holder_id=NULL,lock_backend_pid=NULL,config_revision=config_revision+1,updated_at=?
+                WHERE account_key=? AND enabled=TRUE""", (int(self.clock()), account.key))
+            return cursor.rowcount == 1
 
     def accept(self, frame: dict, *, token, session_id: str, received_at: int | None = None,
                ledger: MessageLedger | None = None) -> Acceptance:
@@ -382,7 +394,7 @@ class OfficialInboxStore:
         except (EventParseError, ValueError, TypeError, RecursionError):
             dispatch = None
         with self.transaction() as cursor:
-            self.epoch_guard(cursor, token)
+            self.epoch_guard(cursor, token, for_update=True)
             state = cursor.execute("SELECT session_id,durable_seq FROM qq_official_accounts WHERE account_key=?",
                                    (account.key,)).fetchone()
             if event_type == "READY":

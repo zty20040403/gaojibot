@@ -94,6 +94,48 @@ class OfficialTurnFixture:
 
 
 class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_lost_scope_lease_resumes_and_sends_one_reply(self):
+        started = asyncio.Event()
+
+        async def completion(**kwargs):
+            if not started.is_set():
+                started.set()
+                await asyncio.Event().wait()
+            return model_response('TEST recovered reply', [], kwargs)
+
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', side_effect=completion) as model:
+            async with verified_ready_platform() as fake:
+                runtime = await self.open_runtime(fake, self.application())
+                await self.emit(fake, native='TEST_SCOPE_RETRY', content='TEST question')
+                await asyncio.wait_for(started.wait(), 5)
+                with runtime.store.transaction() as cursor:
+                    cursor.execute('UPDATE scope_leases SET expires_at=0')
+                await self.complete('TEST_SCOPE_RETRY', timeout=12)
+                self.assertEqual(model.await_count, 2)
+                self.assertEqual([part['payload']['markdown']['content'] for part in fake.received], ['TEST recovered reply'])
+                self.assertEqual(self.query('SELECT status FROM agent_turns'), [{'status': 'succeeded'}])
+                self.assertEqual(self.query('SELECT execution_revision FROM qq_official_turn_executions'), [{'execution_revision': 2}])
+                await runtime.stop()
+
+    async def test_committed_stream_fragment_gets_one_notice_not_another_answer(self):
+        async def partial(inbound, platform, text, **kwargs):
+            await platform.send_fragment('TEST partial answer', 0)
+            await asyncio.Event().wait()
+
+        with patch('src.plugins.ai_chat.application.platform_chat.PlatformChatService.ask', side_effect=partial) as ask:
+            async with verified_ready_platform() as fake:
+                runtime = await self.open_runtime(fake, self.application())
+                await self.emit(fake, native='TEST_PARTIAL', content='TEST question')
+                query = "SELECT delivery_id FROM deliveries WHERE status='committed'"
+                await self.wait_db(query)
+                with runtime.store.transaction() as cursor:
+                    cursor.execute('UPDATE scope_leases SET expires_at=0')
+                await self.wait_db(query, predicate=lambda rows: len(rows) == 2, timeout=12)
+                self.assertEqual([r['payload']['markdown']['content'] for r in fake.received],
+                                 ['TEST partial answer', '刚才那条没回上，麻烦再说一次'])
+                ask.assert_awaited_once()
+                await runtime.stop()
+
     async def test_turn_renews_while_all_shared_database_slots_are_busy(self):
         entered, finish = asyncio.Event(), asyncio.Event()
 

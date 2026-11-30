@@ -33,7 +33,7 @@ class MessageVectorJobs:
         self.admission,self.clock = admission,clock
         self.identity = embedding_identity(embedder)
         self.kind = account_job_kind('semantic',token.account_key)
-        self.prefix = 'semantic.message.v1:'+self.identity
+        self.prefix = 'semantic.message.v2:'+self.identity
         self.page_before = {}
         if backend.schema!=database.schema:raise ValueError('semantic_database_schema_mismatch')
         if embedder.dimensions!=backend.dimensions or backend.dimensions!=1024:raise ValueError('semantic_dimensions_mismatch')
@@ -86,9 +86,11 @@ class MessageVectorJobs:
         with self.transaction() as cursor:
             route = self._route(cursor,endpoint)
             self.page_before.pop(endpoint.key,None)
-            pending = cursor.execute("SELECT count(*) AS n FROM durable_jobs WHERE kind=? AND status IN ('pending','running')",
-                (self.kind,)).fetchone()['n']
-            bounded = min(max(int(limit),1),32,128-pending)
+            pending = cursor.execute("""SELECT count(*) AS n, bool_or(starts_with(idempotency_key,'semantic.message.v1:')) AS legacy
+                FROM durable_jobs WHERE kind=? AND status IN ('pending','running')""", (self.kind,)).fetchone()
+            # Drain epoch-keyed jobs before backfilling under the new key; don't embed twice on upgrade.
+            if pending['legacy']:return []
+            bounded = min(max(int(limit),1),32,128-pending['n'])
             if bounded<=0:return []
             page = cursor.execute('''SELECT m.canonical_message_id FROM messages m JOIN conversations c USING(conversation_id)
                 WHERE c.scope_key=? AND m.canonical_message_id>=c.min_canonical_message_id AND m.message_kind='chat'
@@ -98,7 +100,7 @@ class MessageVectorJobs:
             self.page_before[endpoint.key] = min(ids) if ids else None
             if not ids:return []
             generation = state(cursor,endpoint)['stop_generation']
-            admission = hashlib.sha256((endpoint.key+str((self.token.epoch,route['generation'],route['route_epoch'],generation))).encode()).hexdigest()[:16]
+            admission = hashlib.sha256((endpoint.key+str((route['generation'],route['route_epoch'],generation))).encode()).hexdigest()[:16]
             prefix = self.prefix+':'+admission
             rows = cursor.execute(f'''SELECT m.canonical_message_id,{REVISION} AS revision
                 FROM messages_with_captions m JOIN conversations c USING(conversation_id)
@@ -115,7 +117,7 @@ class MessageVectorJobs:
             if len(rows)==bounded:self.page_before[endpoint.key] = before
             created = []
             for row in rows:
-                payload = {'endpoint':endpoint.key,'scope':route['canonical_scope_key'],'account_epoch':self.token.epoch,
+                payload = {'endpoint':endpoint.key,'scope':route['canonical_scope_key'],
                     'endpoint_generation':route['generation'],'route_epoch':route['route_epoch'],'stop_generation':generation,
                     'message_id':row['canonical_message_id'],'revision':row['revision'],'embedding_identity':self.identity}
                 job,fresh = self.jobs.enqueue(kind=self.kind,scope_key=route['canonical_scope_key'],payload=payload,
@@ -132,7 +134,7 @@ class MessageVectorJobs:
         if (job.kind!=self.kind or active is None or active['kind']!=job.kind or json.loads(active['payload_json'])!=source
             or active['scope_key']!=job.scope_key or active['status']!='running' or active['lease_until']<=int(self.clock())
             or (active['lease_owner'],active['lease_generation'],active['attempts'])!=(job.lease_owner,job.lease_generation,job.attempts)
-            or source['account_epoch']!=self.token.epoch or source['embedding_identity']!=embedding_identity(self.embedder)
+            or source['embedding_identity']!=embedding_identity(self.embedder)
             or source['embedding_identity']!=self.identity or source['scope']!=route['canonical_scope_key']
             or (source['endpoint_generation'],source['route_epoch'])!=(route['generation'],route['route_epoch'])
             or not permitted(cursor,endpoint,generation=source['stop_generation'])):
