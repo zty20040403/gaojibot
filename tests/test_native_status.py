@@ -65,7 +65,10 @@ class NativeStatusTests(StatusFixture):
     async def test_any_admitted_member_sees_only_physical_totals_and_duplicate_uses_saved_reply(self):
         self.bill(); self.foreign_bill()
         consumer,text = await self.run_status()
-        self.assertIn('24 小时',text); self.assertIn('7 天',text)
+        self.assertTrue(text.startswith('## 会话状态\n\n- 版本：`'))
+        self.assertIn('## 本会话模型用量\n\n',text)
+        self.assertIn('- 24 小时：',text); self.assertIn('- 7 天：',text)
+        self.assertIn('## 今日预算\n\n- ',text)
         self.assertIn('输入 1,000',text); self.assertNotIn('缓存命中',text)
         self.assertNotIn('$',text); self.assertNotIn('12,345,678',text)
         self.assertNotIn('TEST_SECRET',text); self.assertNotIn(self.f.actor.native_user_id,text)

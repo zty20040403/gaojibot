@@ -68,7 +68,8 @@ class BrowserRuntimeTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         services = CommandServices(browser=callback)
         response = await dispatch_command(parse_command('/logins'),inbound,services=services)
         self.assertEqual(response.status,'ok'); self.assertIn('不保证登录仍有效',response.text)
-        self.assertIn('test.example',response.text)
+        self.assertIn('## 本会话浏览器 Cookie 域名\n\n',response.text)
+        self.assertIn('- `test.example`',response.text)
         self.assertEqual((await dispatch_command(parse_command('/logins TEST'),inbound,services=services)).status,'syntax')
         self.assertEqual((await dispatch_command(parse_command('/logins'),inbound)).status,'unavailable')
 

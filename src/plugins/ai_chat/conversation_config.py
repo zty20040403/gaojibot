@@ -48,10 +48,10 @@ SETTINGS = {
     'proactive_enabled':Setting(True,'conversations','仅群聊主动接话；仍需宿主启用分类器'),
     'interest_sharing_enabled':Setting(True,'conversations','冷场后同话题公共资讯分享；仍受主动接话总开关限制'),
     'proactive_hourly_limit':Setting(8,'conversations','每群滚动一小时最多主动接话次数；0禁用',60),
-    'proactive_quiet_utc':Setting('off','conversations','UTC 静默时段 HH:MM-HH:MM（可跨午夜）；off 关闭',interval=True),
+    'proactive_quiet_utc':Setting('off','conversations','UTC 静默时段 `HH:MM-HH:MM`（可跨午夜）；`off` 关闭',interval=True),
     'image_captions':Setting(False,'captions','新入站图片说明；仍需宿主视觉服务'),
     'image_daily_limit':Setting(200,'captions','北京时间每天图片数；0禁用',10000),
-    'daily_budget_usd':Setting('off','budgets','美元/天，最多1000000、6位小数；0禁自动动作，off关闭；北京时间零点恢复，@仍计费'),
+    'daily_budget_usd':Setting('off','budgets','美元/天，最多1000000、6位小数；0禁自动动作，`off`关闭；北京时间零点恢复，@仍计费'),
 }
 
 
@@ -75,7 +75,7 @@ def display(values, name=''):
     def value(item,key):
         if key=='daily_budget_usd':return 'off' if item=='off' else '$'+item
         return ('on' if item else 'off') if type(item) is bool else str(item)
-    return '\n'.join(f'{key} = {value(values[key],key)}（默认 {value(item.default,key)}；{item.about}）'
+    return '\n'.join(f'- `{key}` = `{value(values[key],key)}`（默认 `{value(item.default,key)}`；{item.about}）'
         for key,item in SETTINGS.items() if not name or name==key)
 
 

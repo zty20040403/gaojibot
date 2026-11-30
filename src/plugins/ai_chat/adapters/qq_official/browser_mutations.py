@@ -123,7 +123,7 @@ async def command(browser, inbound, request, *, authorize, key):
     try:
         domain = sandbox_browser_state.domain_name(request.argument)
     except ValueError:
-        return CommandResult('syntax','用法：/logout <域名>；可先 /logins 查询，不接受 URL、路径或多个域名。')
+        return CommandResult('syntax','## 用法\n\n- `/logout <域名>`：清理站点状态，不接受 URL、路径或多个域名\n- `/logins`：先查询浏览器 Cookie 域名')
     try:
         result = await mutate(browser,inbound.endpoint,authorize=authorize,key=key,action='logout',domain=domain)
     except PermissionError:
@@ -133,10 +133,10 @@ async def command(browser, inbound, request, *, authorize, key):
     except BrowserUnavailable:
         return CommandResult('unavailable','未能发起清理；VM可能忙碌或客体代理不可达，请稍后检查状态。')
     if result.get('cleared') is True:
-        return CommandResult('ok',f'已清理本会话 {domain} 及其子域的浏览器站点状态。其他网站、设备和服务器上的登录不会因此撤销；再次访问请核对实际状态。')
+        return CommandResult('ok',f'## 清理结果\n\n已清理本会话 `{domain}` 及其子域的浏览器站点状态。\n\n## 注意事项\n\n其他网站、设备和服务器上的登录不会因此撤销；再次访问请核对实际状态。')
     code = result['error']
     if code=='browser_logout_parent_domain_required':
-        return CommandResult('denied','本次未清理：该站点继承父域 Cookie。请确认清理范围后明确指定父域：'+ '、'.join(result['domains'][:8])+('（仅显示前8项）' if len(result['domains'])>8 else ''))
+        return CommandResult('denied','本次未清理：该站点继承父域 Cookie。\n\n## 可指定的父域\n\n'+ '\n'.join(f'- `{domain}`' for domain in result['domains'][:8])+('\n\n仅显示前8项。' if len(result['domains'])>8 else '')+'\n\n请确认清理范围后，用 `/logout <父域>` 明确指定。')
     if code=='browser_vm_missing':
         return CommandResult('unavailable','本会话还没有 VM，未发起清理。')
     if code=='browser_vm_offline':

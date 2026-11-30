@@ -370,7 +370,7 @@ class OfficialRuntime:
                     with self.store.transaction() as cursor:
                         source = cursor.execute('SELECT * FROM qq_official_inbound_events WHERE inbox_id=?', (accepted.inbox_id,)).fetchone()
                         endpoint = EndpointKey.parse(source['endpoint_key'])
-                        self.outbox.enqueue(token, rendered=render_plan(MessageBody((TextNode(0, accepted.binding.message),)), endpoint, markdown=False),
+                        self.outbox.enqueue(token, rendered=render_plan(MessageBody((TextNode(0, accepted.binding.message),)), endpoint, markdown=True),
                             requester=ActorKey.parse(source['control_actor_key']), logical_key='binding-reply:'+accepted.inbox_id,
                             source_scope_key=endpoint.scope.key, expires_at=int(self.store.clock())+300,
                             source_native_message_id=source['native_message_id'], control_reply_id=accepted.inbox_id, transaction_cursor=cursor)

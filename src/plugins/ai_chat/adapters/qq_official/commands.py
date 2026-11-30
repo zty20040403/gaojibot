@@ -43,7 +43,7 @@ async def route_command(text, inbound: InboundMessage, *, services: CommandServi
     parsed = parse_command(text)
     await _await(before_effect(parsed.name if parsed is not None else "unsupported", inbound))
     if parsed is None:
-        return RouteResult("reply", CommandResult("unsupported", "此入口暂不支持该命令。可用命令请查看 /help。"))
+        return RouteResult("reply", CommandResult("unsupported", "此入口暂不支持该命令。可用命令请查看 `/help`。"))
     if services_factory is not None:
         services = await _await(services_factory())
         if not isinstance(services, CommandServices):
@@ -52,7 +52,7 @@ async def route_command(text, inbound: InboundMessage, *, services: CommandServi
     # a second binding reducer behind the generic router.
     result = await dispatch_command(parsed, inbound, services=replace(services, binding_handler=None))
     if result.status == "unknown":
-        result = CommandResult("unsupported", "此入口暂不支持该命令。可用命令请查看 /help。")
+        result = CommandResult("unsupported", "此入口暂不支持该命令。可用命令请查看 `/help`。")
     return RouteResult("reply", result)
 
 
@@ -79,9 +79,9 @@ def usage_callback(transaction, db_call):
             with transaction() as cursor:
                 return usage_for_actor(cursor, inbound)
         totals = await _await(db_call(read))
-        return CommandResult("ok", "本人当前入口已完成回合用量：\n"
-            f"回合：{totals['turns']}\n输入 Token：{totals['input_tokens']}\n"
-            f"输出 Token：{totals['output_tokens']}\n合计 Token：{totals['total_tokens']}")
+        return CommandResult("ok", "## 本人当前入口已完成回合用量\n\n"
+            f"- 回合：{totals['turns']}\n- 输入 Token：{totals['input_tokens']}\n"
+            f"- 输出 Token：{totals['output_tokens']}\n- 合计 Token：{totals['total_tokens']}")
     return callback
 
 

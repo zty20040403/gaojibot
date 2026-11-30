@@ -97,7 +97,7 @@ class BrowserRuntime:
             from .browser_mutations import command
             return await command(self,inbound,request,authorize=authorize,key=key)
         if request.name!='logins' or request.argument:
-            return CommandResult('syntax','用法：/logins')
+            return CommandResult('syntax','用法：`/logins`')
         try:
             result = await self.snapshot(inbound.endpoint,authorize=authorize)
         except PermissionError:
@@ -107,14 +107,14 @@ class BrowserRuntime:
         if result['state']=='missing':
             return CommandResult('ok','本会话还没有 VM；没有可查询的浏览器资料。')
         if result['state']=='offline':
-            return CommandResult('unavailable','本会话 VM 已离线；未擅自开机，请启动后再用 /logins 查询。')
-        text = '本会话浏览器 Cookie 域名（不保证登录仍有效）：\n'
+            return CommandResult('unavailable','本会话 VM 已离线；未擅自开机，请启动后再用 `/logins` 查询。')
+        text = '## 本会话浏览器 Cookie 域名\n\n不保证登录仍有效。\n\n'
         shown = []
         for domain in result['domains']:
             if sum(len(name)+1 for name in shown)+len(domain)>5500:
                 break
             shown.append(domain)
-        text += '\n'.join(shown) if shown else '没有未过期 Cookie 记录；不代表所有网站均未登录。'
+        text += '\n'.join(f'- `{domain}`' for domain in shown) if shown else '没有未过期 Cookie 记录；不代表所有网站均未登录。'
         if result['truncated'] or len(shown)<len(result['domains']):
-            text += '\n结果已截断（最多200个域名及5500字）。'
+            text += '\n\n结果已截断（最多200个域名及5500字）。'
         return CommandResult('ok',text)

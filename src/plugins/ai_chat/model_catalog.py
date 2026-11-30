@@ -15,6 +15,7 @@ from .model_pricing import ModelPricing
 SUPPORTED_MODEL_PROTOCOLS = frozenset(
     {
         "openai-chat",
+        "openai-responses",
         "anthropic-messages",
     }
 )
@@ -49,6 +50,8 @@ class ModelCapabilities:
         provider: str = "",
         model: str = "",
     ) -> "ModelCapabilities":
+        if protocol == "openai-responses":
+            return cls(streaming=False, model_listing=False)
         if protocol == "anthropic-messages":
             return cls(
                 tools=True,

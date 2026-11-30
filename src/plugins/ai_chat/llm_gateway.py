@@ -480,6 +480,130 @@ class OpenAIChatProvider:
             await client.close()
 
 
+class OpenAIResponsesProvider(OpenAIChatProvider):
+    async def create_completion(self, profile: ModelProfile, **kwargs: Any) -> Any:
+        if kwargs.get("stream"):
+            raise LLMConfigError(
+                f"model profile {profile.name!r} does not enable streaming"
+            )
+        client = self._client(profile).with_options(max_retries=0)
+        request = _responses_request(profile, kwargs)
+        try:
+            _assert_model_job_owned()
+            response = await client.responses.create(**request)
+        except APIError as exc:
+            raise _completion_error(profile, exc) from exc
+        return _responses_response(response.model_dump())
+
+    async def list_models(self, profile: ModelProfile) -> list[str]:
+        raise LLMConfigError(
+            f"model listing is not enabled for profile {profile.name!r}"
+        )
+
+
+def _responses_request(profile: ModelProfile, kwargs: dict[str, Any]) -> dict[str, Any]:
+    messages = kwargs["messages"]
+    if not profile.capabilities.mid_system:
+        messages = _leading_system_only(messages)
+    items: list[dict[str, Any]] = []
+    for message in messages:
+        role, content = message["role"], message.get("content")
+        if role == "tool":
+            items.append({"type": "function_call_output",
+                          "call_id": message["tool_call_id"], "output": _content_text(content)})
+            continue
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if part["type"] == "text":
+                    kind = "output_text" if role == "assistant" else "input_text"
+                    parts.append({"type": kind, "text": part["text"]})
+                elif part["type"] == "image_url":
+                    image = part["image_url"]
+                    parts.append({"type": "input_image", "image_url": image["url"],
+                                  "detail": image.get("detail", "auto")})
+                else:
+                    raise LLMConfigError(f"unsupported Responses content part: {part['type']}")
+            content = parts
+        if content:
+            items.append({"role": role, "content": content})
+        for call in message.get("tool_calls") or []:
+            items.append({"type": "function_call", "call_id": call["id"],
+                          "name": call["function"]["name"],
+                          "arguments": call["function"]["arguments"]})
+    body: dict[str, Any] = {
+        "model": kwargs.get("model", profile.model), "input": items, "store": False,
+    }
+    limits = [kwargs[key] for key in ("max_tokens", "max_completion_tokens")
+              if kwargs.get(key) is not None]
+    if profile.max_output_tokens > 0:
+        limits.append(profile.max_output_tokens)
+    if limits:
+        body["max_output_tokens"] = min(limits)
+    temperature = kwargs.get("temperature", profile.temperature)
+    if temperature is not None:
+        body["temperature"] = temperature
+    if profile.reasoning_effort:
+        body["reasoning"] = {"effort": profile.reasoning_effort}
+    if kwargs.get("tools"):
+        # Responses otherwise makes optional Chat tool parameters strict by default.
+        body["tools"] = [
+            {"type": "function", **tool["function"],
+             "strict": tool["function"].get("strict", False)}
+            for tool in kwargs["tools"]
+        ]
+    choice = kwargs.get("tool_choice")
+    if choice is not None:
+        body["tool_choice"] = (
+            {"type": "function", "name": choice["function"]["name"]}
+            if isinstance(choice, dict) else choice
+        )
+    response_format = kwargs.get("response_format")
+    if response_format:
+        body["text"] = {"format": (
+            {"type": "json_schema", **response_format["json_schema"]}
+            if response_format["type"] == "json_schema" else response_format
+        )}
+    return body
+
+
+def _responses_response(payload: dict[str, Any]) -> Any:
+    text_parts, refusals, tool_calls = [], [], []
+    for item in payload["output"]:
+        if item["type"] == "message":
+            for part in item["content"]:
+                if part["type"] == "output_text":
+                    text_parts.append(part["text"])
+                elif part["type"] == "refusal":
+                    refusals.append(part["refusal"])
+        elif item["type"] == "function_call":
+            tool_calls.append(SimpleNamespace(
+                id=item["call_id"], type="function",
+                function=SimpleNamespace(name=item["name"], arguments=item["arguments"]),
+            ))
+    finish_reason = "stop"
+    if tool_calls:
+        finish_reason = "tool_calls"
+    elif (payload.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+        finish_reason = "length"
+    raw_usage = payload.get("usage")
+    usage = SimpleNamespace(
+        prompt_tokens=raw_usage["input_tokens"],
+        completion_tokens=raw_usage["output_tokens"],
+        total_tokens=raw_usage["total_tokens"],
+        prompt_tokens_details=raw_usage.get("input_tokens_details"),
+        completion_tokens_details=raw_usage.get("output_tokens_details"),
+    ) if raw_usage is not None else None
+    message = SimpleNamespace(
+        role="assistant", content="".join(text_parts),
+        tool_calls=tool_calls, refusal="".join(refusals) or None,
+    )
+    return SimpleNamespace(
+        id=payload.get("id"), model=payload.get("model"), usage=usage,
+        choices=[SimpleNamespace(index=0, message=message, finish_reason=finish_reason)],
+    )
+
+
 class AnthropicMessagesProvider:
     def __init__(self) -> None:
         self._clients: dict[str, httpx.AsyncClient] = {}
@@ -562,6 +686,7 @@ class LLMGateway:
         self._providers: dict[str, CompletionProvider] = (
             {
                 "openai-chat": OpenAIChatProvider(),
+                "openai-responses": OpenAIResponsesProvider(),
                 "anthropic-messages": AnthropicMessagesProvider(),
             }
             if providers is None
@@ -1066,15 +1191,15 @@ def _request_for_profile(
                 request[key] = options[key]
             else:
                 request.pop(key, None)
-        if (
-            request.get("tools")
-            and not profile.capabilities.forced_tool_choice
-            and _is_forced_tool_choice(request.get("tool_choice"))
-        ):
-            request["tool_choice"] = "auto"
     else:
         request.pop("extra_body", None)
         request.pop("reasoning_effort", None)
+    if (
+        request.get("tools")
+        and not profile.capabilities.forced_tool_choice
+        and _is_forced_tool_choice(request.get("tool_choice"))
+    ):
+        request["tool_choice"] = "auto"
     return request
 
 

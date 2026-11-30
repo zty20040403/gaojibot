@@ -265,7 +265,8 @@ class OfficialTurnPlatform:
             max_chars=self.policy.max_chars, max_parts=self.policy.max_parts,
             max_bytes=self.policy.max_bytes,
             allowed_mentions=self.outbox.mention_authority(cursor, self.endpoint),
-            paragraphs=True, math_mode="dollar_delimiters",
+            paragraphs=True, paragraph_parts=1 if self.execution.handle.execution_kind == 'command' else None,
+            math_mode="dollar_delimiters",
         )
 
     async def fit_reply(self, text: str, summarize=None) -> str:

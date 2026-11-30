@@ -12,6 +12,7 @@ from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStor
 from src.plugins.ai_chat.adapters.qq_official.turn_platform import (
     ExecutionBinding, OfficialTurnPlatform, PlatformBoundaryError, TransportState,
 )
+from src.plugins.ai_chat.application.commands import quote_command_text
 from src.plugins.ai_chat.delivery import DeliveryStore
 from src.plugins.ai_chat.message_ir import MediaNode, MentionNode, MessageBody, TextNode
 from src.plugins.ai_chat.platform_types import (
@@ -153,6 +154,28 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         files = Mock()
         platform = self.make_platform(file_provider=lambda: files)
         self.assertEqual(await platform.fit_reply("TEST short reply"), "TEST short reply")
+        self.assertEqual(platform.pending_media, [])
+        files.send_bytes.assert_not_called()
+
+    async def test_command_layout_keeps_long_persona_and_domain_lists_out_of_model_summary(self):
+        self.handle.execution_kind = 'command'
+        self.f.query("UPDATE qq_official_turn_executions SET execution_kind='command'")
+        files = Mock()
+        platform = self.make_platform(file_provider=lambda: files)
+        async def summarize(_):
+            self.fail('A command that fits must not call the model')
+        replies = (
+            '## 当前会话人设（自定义）\n\n' + quote_command_text('字' * 2000),
+            '## 本会话浏览器 Cookie 域名\n\n不保证登录仍有效。\n\n' +
+                '\n'.join(f'- `{index:03d}.test-domain.example`' for index in range(160)),
+        )
+        for text in replies:
+            with self.subTest(length=len(text)):
+                self.assertEqual(await platform.fit_reply(text, summarize=summarize), text)
+                with self.f.tx() as cursor:
+                    rendered = platform._render(cursor, MessageBody((TextNode(0, text),)))
+                self.assertEqual(rendered.status, 'ready')
+                self.assertLessEqual(len(rendered.parts), 4)
         self.assertEqual(platform.pending_media, [])
         files.send_bytes.assert_not_called()
 

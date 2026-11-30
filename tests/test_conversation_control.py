@@ -113,6 +113,8 @@ class ConversationControlTests(unittest.TestCase):
         self.jobs.claim_due('TEST_WORKER',kinds=('TEST_CONTROL',),now=base.NOW)
         kill = self.message('/kill','admin'); self.process(kill)
         self.assertEqual(self.receipt(kill)['cancelled_jobs'],2)
+        self.assertTrue(self.receipt(kill)['text'].startswith('## 会话控制\n\n'))
+        self.assertIn('\n\n## 后台任务\n\n- 已请求取消 2 个后台任务。',self.receipt(kill)['text'])
         self.assertEqual([store.get(job)['state'] for job in numbers[:2]],['cancelled','cancelled'])
         self.assertEqual([self.jobs.get(job).status for job in numbers[:2]],['cancelled','cancelled'])
         self.assertNotEqual(store.get(numbers[2])['state'],'cancelled')

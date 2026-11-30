@@ -129,6 +129,19 @@ async def _store(services: CommandServices, function, *args):
     return function(*args)
 
 
+def quote_command_text(text: str) -> str:
+    """Quote literal text as indented code, without indivisible inline spans."""
+    return "\n".join(f">     {line}" if line else ">" for line in text.splitlines())
+
+
+def _model_list(models: tuple[str, ...], current: str) -> str:
+    groups: dict[str, list[str]] = {}
+    for name in models:
+        family = name.split("-", 1)[0]
+        groups.setdefault(family, []).append(f"- `{name}`" + ("（当前）" if name == current else ""))
+    return "\n\n".join(f"**{family}**\n\n" + "\n".join(items) for family, items in groups.items()) or "无"
+
+
 async def dispatch_command(
     request: ParsedCommand | None,
     inbound: InboundMessage | None = None,
@@ -144,19 +157,35 @@ async def dispatch_command(
     services = services or CommandServices()
     if request.name == "help":
         if request.argument:
-            return CommandResult("syntax", "用法：/help")
-        extras = [label for key, label in (("persona", "/persona"), ("memory", "/memory"), ("clear", "/clear"), ("browser", "/logins、/logout <域名>"), ("config", "/config"), ("status", "/status"), ("background", "/bgmodel"))
-                  if getattr(services, key) is not None]
+            return CommandResult("syntax", "用法：`/help`")
+        commands = [
+            ("/help", "查看命令帮助"),
+            ("/bind", "旧绑定入口，已停用"),
+            ("/model", "查看或切换模型"),
+            ("/effort", "查看或设置推理强度"),
+            ("/usage", "查看本人在当前入口的已完成回合用量"),
+            ("/task", "查看本人在当前入口的运行任务"),
+            ("/cancel [运行任务ID]", "停止本人在当前入口的运行任务"),
+        ]
+        commands += [(syntax, about) for key, syntax, about in (
+            ("persona", "/persona", "查看或设置会话人设"),
+            ("memory", "/memory", "查看会话记忆"),
+            ("clear", "/clear", "清空上下文，保留聊天记录"),
+            ("browser", "/logins", "查看浏览器 Cookie 域名"),
+            ("browser", "/logout <域名>", "清理指定域名的浏览器站点状态"),
+            ("config", "/config", "查看或修改会话配置"),
+            ("status", "/status", "查看会话状态、账单和运行任务"),
+            ("background", "/bgmodel", "查看或设置后台模型链与推理强度"),
+        ) if getattr(services, key) is not None]
         if services.conversation_control is not None:
-            extras += ['/stop', '/start', '/kill']
-        commands = "/help、/bind、/model、/effort、/usage、/task、/cancel" + ("、" + "、".join(extras) if extras else "")
-        hint = '任务状态和 /cancel 仅作用于你在当前入口的运行任务。'
+            commands += [("/stop", "停止会话回复"), ("/start", "恢复会话回复"), ("/kill", "取消会话全部后台任务")]
+        text = "## 可用命令\n\n" + "\n".join(f"- `{syntax}`：{about}" for syntax, about in commands)
         if services.conversation_control is not None:
-            hint += '\n/stop、/start、/kill 是会话级控制，需要群主、群管理员或宿主 owner；私聊仅控制自己的会话。'
-        return CommandResult('ok','可用命令：'+commands+'。\n'+hint)
+            text += '\n\n`/stop`、`/start`、`/kill` 是会话级控制，需要群主、群管理员或宿主 owner；私聊仅控制自己的会话。'
+        return CommandResult('ok', text)
     if request.name in {'logins','logout'}:
         if (request.name=='logins' and request.argument) or (request.name=='logout' and not request.argument):
-            return CommandResult('syntax','用法：/logins 或 /logout <域名>')
+            return CommandResult('syntax','## 用法\n\n- `/logins`：查看浏览器 Cookie 域名\n- `/logout <域名>`：清理站点状态')
         if services.browser is None:
             return CommandResult('unavailable','浏览器状态服务尚未配置。')
         try:
@@ -166,14 +195,14 @@ async def dispatch_command(
             return CommandResult('unavailable','浏览器状态暂时不可用。')
     if request.name=='status':
         if request.argument:
-            return CommandResult('syntax','用法：/status')
+            return CommandResult('syntax','用法：`/status`')
         if services.status is None:
-            return CommandResult('unavailable','会话账单尚未配置；运行任务请用 /task。')
+            return CommandResult('unavailable','会话账单尚未配置；运行任务请用 `/task`。')
         try:
             result = await _await(services.status(inbound,request))
             if not isinstance(result,CommandResult):return CommandResult('error','命令服务返回无效结果。')
             if result.status=='ok' and services.running_tasks is not None:
-                result = CommandResult('ok',result.text+'\n'+_task_command(ParsedCommand('task'),inbound,services).text)
+                result = CommandResult('ok',result.text+'\n\n'+_task_command(ParsedCommand('task'),inbound,services).text)
             return result
         except Exception:
             return CommandResult('unavailable','会话状态暂时不可用。')
@@ -203,9 +232,9 @@ async def dispatch_command(
             return CommandResult('unavailable','人设配置暂时不可用；请稍后再试。')
     if request.name in {'stop','start','kill'}:
         if request.argument:
-            return CommandResult('syntax', f'用法：/{request.name}')
+            return CommandResult('syntax', f'用法：`/{request.name}`')
         if services.conversation_control is None:
-            return CommandResult('unavailable', '会话控制尚未配置；取消本人任务请用 /cancel。')
+            return CommandResult('unavailable', '会话控制尚未配置；取消本人任务请用 `/cancel`。')
         return await _await(services.conversation_control(inbound,request))
     if request.name in {"memory", "clear"}:
         callback = getattr(services, request.name)
@@ -218,7 +247,7 @@ async def dispatch_command(
         if callback is None:
             return CommandResult("unavailable", "绑定功能尚未接入。" if request.name == "bind" else "用量查询暂时不可用。")
         if request.name == "usage" and request.argument:
-            return CommandResult("syntax", "用法：/usage")
+            return CommandResult("syntax", "用法：`/usage`")
         # Error text never contains callback exceptions or binding arguments.
         try:
             result = await _await(callback(inbound, request))
@@ -243,16 +272,16 @@ def _task_command(request: ParsedCommand, inbound: InboundMessage, services: Com
         argument = " ".join(words)
     if cancelling:
         if len(words) > 1:
-            return CommandResult("syntax", "用法：/cancel [运行任务ID]")
+            return CommandResult("syntax", "用法：`/cancel [运行任务ID]`")
         # An explicit ID always reaches the exact-ID path, including invalid IDs.
         stopped = registry.cancel_for_endpoint(inbound.endpoint, inbound.actor, argument or None)
         if stopped is None:
             return CommandResult("not_found", "当前入口没有匹配的本人运行任务。")
-        return CommandResult("ok", f"已请求停止任务 {stopped.task_id}。")
+        return CommandResult("ok", f"已请求停止任务 `{stopped.task_id}`。")
     if words and words[0].casefold() in _STATUS:
         words = words[1:]
     if len(words) > 1:
-        return CommandResult("unsupported", "此入口暂不支持发起后台任务。查看：/task；停止：/cancel [运行任务ID]。")
+        return CommandResult("unsupported", "此入口暂不支持发起后台任务。\n\n## 用法\n\n- `/task`：查看运行任务\n- `/cancel [运行任务ID]`：停止运行任务")
     selected_id = words[0] if words else None
     visible = registry.list_for_endpoint(inbound.endpoint, inbound.actor)
     if selected_id is not None:
@@ -261,8 +290,8 @@ def _task_command(request: ParsedCommand, inbound: InboundMessage, services: Com
             return CommandResult("not_found", "当前入口没有匹配的本人运行任务。")
     if not visible:
         return CommandResult("ok", "当前入口没有本人的运行任务。")
-    return CommandResult("ok", "当前入口的本人运行任务：\n" + "\n".join(
-        f"- {task.task_id} · {task.elapsed_seconds} 秒 · {task.summary}" for task in visible
+    return CommandResult("ok", "## 当前入口的本人运行任务\n\n" + "\n\n".join(
+        f"- `{task.task_id}` · {task.elapsed_seconds} 秒\n\n{quote_command_text(task.summary)}" for task in visible
     ))
 
 
@@ -314,11 +343,17 @@ async def _setting_command(request: ParsedCommand, inbound: InboundMessage, serv
                 current = await _store(services, store.get_scope_default if model else store.get_scope_member_default, target_scope)
         # Policy may hide a saved profile whose access has since been revoked.
         if not model and current is None and policy.auto_effort:
-            displayed = f"自动（闲聊 medium / 提问 {default or 'high'}）"
+            displayed = f"自动（闲聊 `medium` / 提问 `{default or 'high'}`）"
         else:
             displayed = current if current in options else default if default in options else "宿主默认"
-        avail = ("、".join(options) + ("、auto" if not model and options else "")) or "无"
-        return CommandResult("ok", f"当前{label}：{displayed}\n可用：{avail}")
+        if model:
+            return CommandResult("ok", f"## 当前模型\n\n`{displayed}`\n\n## 可用模型\n\n" +
+                _model_list(options, displayed) + "\n\n用 `/model <名字>` 切换")
+        selected = "auto" if current is None and policy.auto_effort else displayed
+        available = options + ("auto",) if options else ()
+        items = "\n".join(f"- `{name}`" + ("（当前）" if name == selected else "") for name in available) or "无"
+        shown = displayed if selected == "auto" else f"`{displayed}`"
+        return CommandResult("ok", f"## 当前推理强度\n\n{shown}\n\n## 可用推理强度\n\n{items}\n\n用 `/effort <强度>` 切换")
     if not change_allowed:
         if global_model:
             return CommandResult("denied", "模型由宿主 owner 统一设置，其他人只能查看。")
@@ -345,4 +380,4 @@ async def _setting_command(request: ParsedCommand, inbound: InboundMessage, serv
     else:
         await _store(services, store.set, key, value)
     target = "全局" if global_model else "当前入口的群默认" if group_default else "本人当前会话的"
-    return CommandResult("ok", f"已恢复{target}{label}。" if reset else f"已设置{target}{label}：{value}。")
+    return CommandResult("ok", f"已恢复{target}{label}。" if reset else f"已设置{target}{label}：`{value}`。")

@@ -327,6 +327,28 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
                 await runtime.stop()
 
 
+    async def test_memory_markdown_is_literal_and_clear_keeps_stored_memory(self):
+        app = self.application()
+        memory = '# TEST_HEADING\n- TEST_ITEM\n\n```TEST_CODE```'
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', side_effect=AssertionError('command called model')):
+            async with verified_ready_platform() as fake:
+                runtime = await self.open_runtime(fake, app)
+                endpoint = EndpointKey(runtime.loaded.account, 'private', 'TEST_RUNTIME_OWNER')
+                await runtime._calls(app.conversations.write_memory, endpoint.scope.key, memory)
+                await self.emit(fake, native='TEST_MEMORY_MARKDOWN', content='/memory')
+                await self.complete('TEST_MEMORY_MARKDOWN')
+                payload = fake.received[-1]['payload']
+                self.assertEqual(payload['msg_type'], 2)
+                self.assertEqual(payload['markdown']['content'],
+                    '## 会话记忆\n\n>     # TEST_HEADING\n>     - TEST_ITEM\n>\n>     ```TEST_CODE```')
+                await self.emit(fake, native='TEST_CLEAR_MARKDOWN', content='/clear')
+                await self.complete('TEST_CLEAR_MARKDOWN')
+                self.assertEqual(fake.received[-1]['payload']['markdown']['content'],
+                    '上下文已清空。之前的聊天记录还在，需要时我会用 `history` 查。')
+                self.assertEqual(app.conversations.memory(endpoint.scope.key), memory)
+                self.assertEqual(self.query('SELECT * FROM agent_turns'), [])
+                await runtime.stop()
+
     async def test_consumer_factory_failure_leaves_no_gateway_or_worker_task(self):
         app = self.application()
         async with verified_ready_platform() as fake:

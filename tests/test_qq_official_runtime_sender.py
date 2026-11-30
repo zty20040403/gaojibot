@@ -194,7 +194,11 @@ class OfficialRuntimeSenderIntegrationTests(unittest.IsolatedAsyncioTestCase):
             receipt = (await self.wait_db("SELECT control_decision_code,payload_json FROM qq_official_inbound_events WHERE native_message_id='TEST_BIND_GUIDE'"))[0]
             self.assertEqual(receipt, {'control_decision_code': 'guide', 'payload_json': None})
             await self.eventually(lambda: any(item['kind'] == 'group' for item in fake.received))
-            text = next(item['payload']['content'] for item in fake.received if item['kind'] == 'group')
+            payload = next(item['payload'] for item in fake.received if item['kind'] == 'group')
+            self.assertEqual(payload['msg_type'], 2)
+            text = payload['markdown']['content']
+            self.assertIn('## 绑定群\n\n- ', text)
+            self.assertIn('`/绑定群`', text)
             self.assertIn('私聊', text)
             self.assertIsNone(re.search(r'(?<!\d)\d{6}(?!\d)', text))
             await runtime.stop()

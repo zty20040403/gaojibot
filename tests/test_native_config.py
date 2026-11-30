@@ -75,7 +75,7 @@ class NativeConfigTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_budget_admin_write_is_exact_once_and_default_off_is_a_mutation(self):
         text,audits = await self.exercise('/config daily_budget_usd 0.001000',role='admin')
-        self.assertIn('daily_budget_usd = $0.001',text); self.assertEqual(len(audits),1)
+        self.assertIn('- `daily_budget_usd` = `$0.001`',text); self.assertEqual(len(audits),1)
         self.assertEqual(audits[0]['resource_key'],'budgets')
         row = self.f.query('SELECT daily_budget_usd,budget_generation FROM conversation_settings')[0]
         self.assertEqual(str(row['daily_budget_usd']),'0.001000'); self.assertEqual(row['budget_generation'],1)
@@ -83,7 +83,7 @@ class NativeConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_budget_off_does_not_get_misinterpreted_as_a_read(self):
         self.f.query('INSERT INTO conversation_settings(scope_key,daily_budget_usd,budget_generation) VALUES (?,1,1)',(self.f.endpoint.scope.key,))
         text,audits = await self.exercise('/config daily_budget_usd default',role='admin')
-        self.assertIn('已保存',text); self.assertIn('daily_budget_usd = off',text); self.assertEqual(len(audits),1)
+        self.assertIn('已保存',text); self.assertIn('- `daily_budget_usd` = `off`',text); self.assertEqual(len(audits),1)
         row = self.f.query('SELECT daily_budget_usd,budget_generation FROM conversation_settings')[0]
         self.assertIsNone(row['daily_budget_usd']); self.assertEqual(row['budget_generation'],2)
 

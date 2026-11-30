@@ -61,8 +61,15 @@ class PersonaAndEffortCommandTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(app.model_preferences.get_scope_persona(endpoint.scope))
 
                 # 3. Group admin sets custom persona
-                r3 = await group_send("TEST_P3", "/persona 你是一位严谨的古典天文学家", role="admin", user="TEST_ADMIN")
+                persona = "# TEST_TITLE\n- 你是一位严谨的古典天文学家\n`TEST_CODE`"
+                r3 = await group_send("TEST_P3", "/persona " + persona, role="admin", user="TEST_ADMIN")
                 self.assertIn("已更新", r3)
+                shown = await group_send("TEST_P3_READ", "/persona")
+                self.assertTrue(shown.startswith("## 当前会话人设（自定义）\n\n"))
+                self.assertIn(">     # TEST_TITLE\n>     - 你是一位严谨的古典天文学家\n>     `TEST_CODE`", shown)
+                self.assertNotIn("\n# TEST_TITLE", shown)
+                self.assertNotIn("\n- 你是一位严谨的古典天文学家", shown)
+                self.assertEqual(app.model_preferences.get_scope_persona(endpoint.scope), persona)
                 await group_send("TEST_P4", "今天看什么星", role="member")
                 self.assertIn("严谨的古典天文学家", seen_systems[-1])
                 # Redline rules remain intact regardless of custom persona

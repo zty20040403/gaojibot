@@ -194,15 +194,15 @@ class BindingReducer:
         if not command.valid:
             return BindingDecision("syntax", "绑定命令参数无效。")
         if command.action == "whoami":
-            return BindingDecision("identity", "当前身份：" + context.actor.native_user_id
-                + ("\n当前群：" + context.endpoint.native_conversation_id if context.endpoint.kind == 'group' else '')
-                + "\n此查询不授予管理权限。")
+            return BindingDecision("identity", "## 当前身份\n\n- 用户：`" + context.actor.native_user_id + "`"
+                + ("\n- 群：`" + context.endpoint.native_conversation_id + "`" if context.endpoint.kind == 'group' else '')
+                + "\n\n此查询不授予管理权限。")
         if command.action == "owner_entry":
             if context.endpoint.kind == 'private':
-                return (BindingDecision('syntax', '请在私聊单独发送 /绑定群。') if command.code
+                return (BindingDecision('syntax', '请在私聊单独发送 `/绑定群`。') if command.code
                         else self.issue_owner_code(cursor, context=context, lease_token=lease_token))
             if not command.code:
-                return BindingDecision('guide', '请先由已配置的 owner 私聊机器人发送 /绑定群 取得验证码，再在本群发送验证码。')
+                return BindingDecision('guide', '## 绑定群\n\n- 请先由已配置的 owner 私聊机器人发送 `/绑定群` 取得验证码\n- 再在本群发送验证码')
             return self.consume_owner_code(cursor, context=context, code=command.code, lease_token=lease_token)
         return BindingDecision("retired", "旧绑定入口已停用。")
 

@@ -88,13 +88,17 @@ def ingest(cursor, *, inbox_id, decoded, text, now, authority=None):
     parsed = parse_command(text)
     if receipt is None and parsed is not None and parsed.name in OPERATIONS:
         if not parsed.valid or parsed.argument:
-            receipt = {'action':parsed.name,'status':'syntax','text':f'用法：/{parsed.name}','cancelled_jobs':0}
+            receipt = {'action':parsed.name,'status':'syntax','text':f'用法：`/{parsed.name}`','cancelled_jobs':0}
         elif now-decoded.occurred_at > 300:
             receipt = {'action':parsed.name,'status':'denied','text':'这条控制命令已过期，请重新发送。','cancelled_jobs':0}
         else:
             owner = authority is not None and authority.owner_for_actor(cursor,decoded.endpoint,decoded.actor) is not None
             authorized = (decoded.endpoint.kind=='private' or decoded.platform_role in {'owner','admin'} or owner)
             receipt = change(cursor,decoded.endpoint,parsed.name,now=now,actor=decoded.actor.key,authorized=authorized)
+            receipt['text'] = receipt['text'].replace('/start', '`/start`')
+            if receipt['cancelled_jobs']:
+                summary, cancelled = receipt['text'].split('\n', 1)
+                receipt['text'] = f'## 会话控制\n\n{summary}\n\n## 后台任务\n\n- {cancelled}'
     current = state(cursor,decoded.endpoint)
     from ...conversation_config import proactive_state
     cursor.execute('''UPDATE qq_official_inbound_events SET conversation_generation=?,conversation_stopped=?,conversation_control=?,proactive_generation=?

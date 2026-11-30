@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
@@ -98,6 +99,53 @@ class PlatformCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.run_command('/config image_daily_limit 0',services=services)).text,'TEST_CONFIG')
         self.assertEqual(callback.call_args.args[1].argument,'image_daily_limit 0')
 
+    async def test_help_is_one_heading_with_described_code_span_commands(self):
+        callback = Mock(return_value=CommandResult('ok'))
+        services = replace(self.services, persona=callback, memory=callback, clear=callback,
+            browser=callback, config=callback, status=callback, background=callback, conversation_control=callback)
+        text = (await self.run_command('/help', services=services)).text
+        self.assertTrue(text.startswith('## 可用命令\n\n'))
+        self.assertEqual(sum(line.startswith('## ') for line in text.splitlines()), 1)
+        syntaxes = ('/help', '/bind', '/model', '/effort', '/usage', '/task', '/cancel [运行任务ID]',
+            '/persona', '/memory', '/clear', '/logins', '/logout <域名>', '/config', '/status',
+            '/bgmodel', '/stop', '/start', '/kill')
+        for syntax in syntaxes:
+            self.assertRegex(text, rf'(?m)^- `{re.escape(syntax)}`：.+$')
+        self.assertNotIn('、/model', text)
+
+    async def test_model_markdown_groups_families_and_preserves_order_within_each(self):
+        models = ('gemini-TEST_B', 'gpt-TEST_A', 'claude-TEST_A', 'gemini-TEST_A', 'gpt-TEST_B',
+            'deepseek-TEST_A', 'qwen-TEST_A', 'codex-TEST_A')
+        policy = replace(self.policy, models=models, default_model='gemini-TEST_A')
+        text = (await self.run_command('/model', services=replace(self.services, host_policy=lambda _: policy))).text
+        self.assertTrue(text.startswith('## 当前模型\n\n`gemini-TEST_A`\n\n## 可用模型\n\n'))
+        self.assertIn('**gemini**\n\n- `gemini-TEST_B`\n- `gemini-TEST_A`（当前）', text)
+        self.assertIn('**gpt**\n\n- `gpt-TEST_A`\n- `gpt-TEST_B`', text)
+        for family in ('claude', 'deepseek', 'qwen', 'codex'):
+            self.assertIn(f'**{family}**\n\n- `{family}-TEST_A`', text)
+        self.assertEqual(text.count('（当前）'), 1)
+        self.assertTrue(text.endswith('用 `/model <名字>` 切换'))
+
+    async def test_effort_markdown_marks_manual_or_auto_selection(self):
+        await self.run_command('/effort high')
+        text = (await self.run_command('/effort')).text
+        self.assertIn('## 可用推理强度\n\n- `low`\n- `high`（当前）\n- `auto`', text)
+        await self.run_command('/effort auto')
+        policy = replace(self.policy, auto_effort=True)
+        text = (await self.run_command('/effort', services=replace(self.services, host_policy=lambda _: policy))).text
+        self.assertIn('闲聊 `medium` / 提问 `low`', text)
+        self.assertIn('- `auto`（当前）', text)
+
+    async def test_task_title_is_literal_and_cancel_stays_one_line(self):
+        info, _ = await self.start(message(), '# TEST_TITLE - TEST_ITEM `TEST_CODE`')
+        text = (await self.run_command('/task')).text
+        self.assertTrue(text.startswith('## 当前入口的本人运行任务\n\n'))
+        self.assertIn(f'- `{info.task_id}` · ', text)
+        self.assertIn('>     # TEST_TITLE - TEST_ITEM `TEST_CODE`', text)
+        result = await self.run_command(f'/cancel {info.task_id}')
+        self.assertEqual(result.text, f'已请求停止任务 `{info.task_id}`。')
+        self.assertNotIn('\n', result.text)
+
     async def test_missing_host_policy_and_platform_owner_cannot_change_models(self):
         inbound = replace(message(), platform_role="owner")
         services = replace(self.services, host_policy=None)
@@ -131,12 +179,12 @@ class PlatformCommandTests(unittest.IsolatedAsyncioTestCase):
         member = replace(self.policy, allow_model_change=False, global_model=True, default_model="approved-B")
         owner = replace(self.policy, global_model=True)
         result = await self.run_command("/model", services=replace(self.services, host_policy=lambda _: member))
-        self.assertIn("当前模型：approved-B", result.text)
+        self.assertIn("## 当前模型\n\n`approved-B`", result.text)
         result = await self.run_command("/model approved-A", services=replace(self.services, host_policy=lambda _: member))
         self.assertEqual((result.status, result.text), ("denied", "模型由宿主 owner 统一设置，其他人只能查看。"))
         self.assertIsNone(self.models.get_global_default())
         result = await self.run_command("/model approved-B", services=replace(self.services, host_policy=lambda _: owner))
-        self.assertEqual(result.text, "已设置全局模型：approved-B。")
+        self.assertEqual(result.text, "已设置全局模型：`approved-B`。")
         self.assertEqual(self.models.get_global_default(), "approved-B")
         self.assertIsNone(self.models.get_explicit(conversation_key(message())))
         # Effort stays personal.

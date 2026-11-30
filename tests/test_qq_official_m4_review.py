@@ -171,7 +171,7 @@ class M4ReviewTests(unittest.IsolatedAsyncioTestCase):
                     return fake.received[-1]["payload"]["markdown"]["content"]
 
                 # The owner's /model sets the one global model; effort follows it.
-                self.assertIn("已设置全局模型：unsupported", await command("/model unsupported"))
+                self.assertIn("已设置全局模型：`unsupported`", await command("/model unsupported"))
                 self.assertEqual(app.model_preferences.get_global_default(), "unsupported")
                 self.assertIn("不在宿主授权范围", await command("/effort high"))
                 self.assertEqual(app.reasoning_preferences.items(), [])
@@ -188,7 +188,7 @@ class M4ReviewTests(unittest.IsolatedAsyncioTestCase):
 
                 endpoint = await self.bound_group(fake, runtime, grant_owner=True)
                 # The owner's /model is the global model.
-                self.assertIn("已设置全局模型：supported", await command("/model supported", group=True))
+                self.assertIn("已设置全局模型：`supported`", await command("/model supported", group=True))
                 self.assertEqual(app.model_preferences.get_global_default(), "supported")
                 self.assertIn("已设置", await command("/effort group high", group=True))
                 self.assertEqual(app.reasoning_preferences.get_scope_member_default(endpoint.scope), "high")

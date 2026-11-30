@@ -55,8 +55,9 @@ class BackgroundCommandTests(unittest.IsolatedAsyncioTestCase):
         self.owner = False
         result = await self.run_command('/bgmodel')
         self.assertEqual(result.status, 'ok')
-        self.assertIn('TEST_DEFAULT_A → TEST_DEFAULT_B', result.text)
-        self.assertIn('推理强度：high', result.text)
+        self.assertIn('## 后台模型链\n\n- `TEST_DEFAULT_A`\n- `TEST_DEFAULT_B`', result.text)
+        self.assertIn('## 推理强度\n\n', result.text)
+        self.assertIn('- `high`（当前）', result.text)
 
     async def test_only_the_owner_changes_it(self):
         self.owner = False
@@ -90,6 +91,8 @@ class BackgroundCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_too_long_chain_is_refused(self):
         result = await self.run_command('/bgmodel ' + ','.join(f'm{i}' for i in range(9)))
         self.assertEqual(result.status, 'syntax')
+        self.assertIn('## 用法\n\n- `/bgmodel`：', result.text)
+        self.assertIn('- `/bgmodel effort <强度>`：', result.text)
         self.assertEqual(self.preferences.values, {})
 
     async def test_chinese_names_are_not_commands(self):

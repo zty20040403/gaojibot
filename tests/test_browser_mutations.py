@@ -59,7 +59,9 @@ class BrowserMutationTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.command('/logout test.example',key=None)).status,'denied')
         self.perform.assert_not_awaited()
         result = await self.command('/logout Test.Example')
-        self.assertEqual(result.status,'ok'); self.assertIn('test.example',result.text)
+        self.assertEqual(result.status,'ok'); self.assertIn('`test.example`',result.text)
+        self.assertTrue(result.text.startswith('## 清理结果\n\n'))
+        self.assertIn('\n\n## 注意事项\n\n',result.text)
         self.assertIn('其他网站、设备和服务器上的登录不会因此撤销',result.text)
         self.assertEqual(self.perform.await_args.args[0]['domain'],'test.example')
 
