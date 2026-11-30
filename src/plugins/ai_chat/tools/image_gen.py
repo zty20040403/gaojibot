@@ -1,4 +1,7 @@
-"""AI image generation via cliproxy (gemini-3.1-flash-image primary, gpt-image-2.5 fallback)."""
+"""AI image generation: gemini-3.1-flash-image through agy, gpt-image-2.6 through cliproxy as fallback.
+
+Both gateways expose OpenAI's /images/generations; agy refuses Gemini image models on /chat/completions.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -53,23 +56,23 @@ def _app_of(context):
     return getattr(services, "context", services)
 
 
-def _cliproxy_profile(context):
-    app = _app_of(context)
-    catalog = getattr(app, "model_catalog", None)
+def _profile(context, provider: str):
+    catalog = getattr(_app_of(context), "model_catalog", None)
     if catalog is None:
         return None
-    for profile in catalog.profiles:
-        if profile.provider == "cliproxy" and profile.configured and profile.base_url and profile.api_key:
-            return profile
-    return None
+    return next((profile for profile in catalog.profiles if profile.provider == provider
+                 and profile.configured and profile.base_url and profile.api_key), None)
+
+
+def _routes(context):
+    primary = os.environ.get("AI_IMAGE_GEN_MODEL", "").strip() or "gemini-3.1-flash-image"
+    fallback = os.environ.get("AI_IMAGE_GEN_FALLBACK_MODEL", "").strip() or "gpt-image-2.6"
+    return [(profile, model) for profile, model in ((_profile(context, "agy"), primary), (_profile(context, "cliproxy"), fallback))
+            if profile is not None]
 
 
 def enabled(context) -> bool:
-    return sandbox_enabled(context) and _cliproxy_profile(context) is not None
-
-
-def _decode_data_url_or_b64(raw_url: str) -> bytes:
-    return base64.b64decode(raw_url.partition(",")[2] if raw_url.startswith("data:") else raw_url, validate=True)
+    return sandbox_enabled(context) and bool(_routes(context))
 
 
 # Only fixed vocabulary is returned: arbitrary provider text can contain the request or credentials.
@@ -91,12 +94,12 @@ _EXCERPTS = _RESTRICTED + (
 
 
 class ImageProviderError(RuntimeError):
-    def __init__(self, response: httpx.Response, route: str, *, finish_reason=None):
+    def __init__(self, response: httpx.Response, route: str):
         try:
             body = response.json()
         except ValueError:
             body = None
-        error = {"code": finish_reason} if finish_reason else body.get("error") if isinstance(body, dict) else None
+        error = body.get("error") if isinstance(body, dict) else None
         fields = error if isinstance(error, dict) else {"message": error}
         code = fields.get("code")
         if isinstance(code, str) and code.casefold() in _CODES:
@@ -122,40 +125,7 @@ class ImageProviderError(RuntimeError):
         super().__init__(", ".join(details))
 
 
-async def _generate_via_chat(client: httpx.AsyncClient, base_url: str, api_key: str, model: str, prompt: str):
-    resp = await client.post(
-        f"{base_url.rstrip('/')}/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={"model": model, "messages": [{"role": "user", "content": prompt}]},
-    )
-    if resp.status_code >= 400:
-        raise ImageProviderError(resp, "chat_image")
-    data = resp.json()
-    choices = data.get("choices") or []
-    choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-    reason = choice.get('finish_reason')
-    if isinstance(reason, str) and reason.casefold() in {'content_filter', 'safety', 'image_safety', 'recitation', 'image_recitation'}:
-        raise ImageProviderError(resp, 'chat_image', finish_reason=reason)
-    msg = choice.get("message")
-    images = (msg.get("images") if isinstance(msg, dict) else None) or []
-    if not images:
-        raise RuntimeError("chat_image_empty")
-    first = images[0]
-    url = ""
-    if isinstance(first, dict):
-        img_obj = first.get("image_url")
-        if isinstance(img_obj, dict):
-            url = str(img_obj.get("url") or "")
-        elif isinstance(first.get("b64_json"), str):
-            url = first["b64_json"]
-    if not url:
-        raise RuntimeError("chat_image_missing_payload")
-    raw = _decode_data_url_or_b64(url)
-    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-    return raw, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
-
-
-async def _generate_via_images_api(client: httpx.AsyncClient, base_url: str, api_key: str, model: str, prompt: str):
+async def _generate(client: httpx.AsyncClient, base_url: str, api_key: str, model: str, prompt: str):
     resp = await client.post(
         f"{base_url.rstrip('/')}/images/generations",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -197,25 +167,20 @@ async def execute(turn, arguments):
     else:
         rel_path = f"generated/img_{int(time.time())}_{secrets.token_hex(3)}.png"
 
-    profile = _cliproxy_profile(turn.context)
-    assert profile is not None
-    primary_model = os.environ.get("AI_IMAGE_GEN_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
-    fallback_model = os.environ.get("AI_IMAGE_GEN_FALLBACK_MODEL", "gpt-image-2.5").strip() or "gpt-image-2.5"
-
     errors = []
     raw_bytes = None
     async with httpx.AsyncClient(timeout=REQUEST_SECONDS, trust_env=False, follow_redirects=False) as client:
-        for route, used_model in ((_generate_via_chat, primary_model), (_generate_via_images_api, fallback_model)):
+        for profile, used_model in _routes(turn.context):
             if errors and progress_enabled(turn.context):
                 await turn.context.platform.progress.say("出图服务失败，我再尝试备用服务。")
             try:
                 async with asyncio.timeout(REQUEST_SECONDS):
-                    raw_bytes, in_tokens, out_tokens = await route(client, profile.base_url, profile.api_key, used_model, prompt)
+                    raw_bytes, in_tokens, out_tokens = await _generate(client, profile.base_url, profile.api_key, used_model, prompt)
                 break
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
-                errors.append("images_api_error" if errors else "chat_image_error")
+                errors.append(f"{profile.provider}_image_error")
             except ImageProviderError as exc:
-                errors.append(str(exc))
+                errors.append(f"{profile.provider}_{exc}")
                 if exc.restricted:
                     return json.dumps({"ok": False, "code": "generation_failed", "error": "; ".join(errors)}, ensure_ascii=False)
                 if not exc.uncertain:
@@ -243,7 +208,7 @@ async def execute(turn, arguments):
     usage_store = getattr(app, "usage_store", None)
     db_call = getattr(app, "db_call", None)
     if usage_store is not None and source is not None and callable(db_call):
-        await db_call(usage_store.record, scope_key=source.scope.key, source="image_gen", provider="cliproxy",
+        await db_call(usage_store.record, scope_key=source.scope.key, source="image_gen", provider=profile.provider,
                       model=used_model, input_tokens=in_tokens, output_tokens=out_tokens)
 
     b64 = base64.b64encode(raw_bytes).decode("ascii")

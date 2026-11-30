@@ -1,4 +1,4 @@
-"""Acceptance tests for §8E generate_image tool (gemini-3.1-flash-image primary, gpt-image-2.5 fallback)."""
+"""Acceptance tests for §8E generate_image tool (gemini-3.1-flash-image on agy, gpt-image-2.6 on cliproxy as fallback)."""
 from __future__ import annotations
 
 import asyncio
@@ -27,48 +27,41 @@ from tests.test_owned_sandbox import Binding
 
 
 class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
-    async def test_primary_chat_image_and_fallback_images_api_write_to_workspace(self):
+    async def test_agy_image_and_cliproxy_fallback_write_to_workspace(self):
         png_b64 = base64.b64encode(_tiny_png()).decode("ascii")
-        fail_chat = False
-        seen_paths: list[str] = []
+        fail_agy = False
+        seen: list[tuple[str, str]] = []
 
-        class FakeCliproxy(BaseHTTPRequestHandler):
+        class FakeGateways(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 return
 
             def do_POST(self):
-                seen_paths.append(self.path)
                 length = int(self.headers.get("Content-Length", "0"))
-                _ = self.rfile.read(length)
-                if self.path.endswith("/chat/completions"):
-                    if fail_chat:
-                        self.send_response(503)
-                        self.end_headers()
-                        self.wfile.write(b'{"error":{"message":"high demand"}}')
-                        return
-                    body = json.dumps({
-                        "choices": [{"message": {"images": [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png_b64}"}}]}}],
-                        "usage": {"prompt_tokens": 12, "completion_tokens": 800},
-                    }).encode()
-                elif self.path.endswith("/images/generations"):
-                    body = json.dumps({
-                        "data": [{"b64_json": png_b64}],
-                        "usage": {"input_tokens": 20, "output_tokens": 1000},
-                    }).encode()
-                else:
+                seen.append((self.path, json.loads(self.rfile.read(length))["model"]))
+                if not self.path.endswith("/images/generations"):
                     self.send_error(404)
                     return
+                if fail_agy and self.path.startswith("/agy/"):
+                    self.send_response(429)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"high demand"}}')
+                    return
+                body = json.dumps({
+                    "data": [{"b64_json": png_b64}],
+                    "usage": {"input_tokens": 20, "output_tokens": 1000},
+                }).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(body)
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeCliproxy)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGateways)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        base_url = f"http://127.0.0.1:{server.server_port}/v1"
+        base_url = f"http://127.0.0.1:{server.server_port}"
 
         binding = Binding()
         manager = DirectSandboxManagerStub()
@@ -99,16 +92,23 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
                 "default": "gemini-3.8-flash-high",
                 "profiles": {
                     "gemini-3.8-flash-high": {
+                        "provider": "agy",
+                        "protocol": "openai-chat",
+                        "base_url": f"{base_url}/agy/v1",
+                        "api_key_env": "TEST_AGY_KEY",
+                        "model": "gemini-3.8-flash-high",
+                    },
+                    "gpt-6-astra": {
                         "provider": "cliproxy",
                         "protocol": "openai-chat",
-                        "base_url": base_url,
+                        "base_url": f"{base_url}/v1",
                         "api_key_env": "TEST_CLIPROXY_KEY",
-                        "model": "gemini-3.8-flash-high",
-                    }
+                        "model": "gpt-6-astra",
+                    },
                 },
             }),
             default_profile="gemini-3.8-flash-high",
-            environ={"TEST_CLIPROXY_KEY": "TEST_KEY"},
+            environ={"TEST_AGY_KEY": "TEST_KEY", "TEST_CLIPROXY_KEY": "TEST_KEY"},
         )
         app = SimpleNamespace(
             model_catalog=catalog,
@@ -130,7 +130,7 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([d["function"]["name"] for d in registry.definitions(ctx)], ["generate_image"])
         turn = TurnState(ctx, model_profile=catalog.default)
 
-        # 1. Primary gemini-3.1-flash-image via /chat/completions
+        # 1. Primary gemini-3.1-flash-image on agy
         res1 = await registry.execute(turn, "generate_image", {"prompt": "一只戴墨镜的橘猫", "path": "/work/cat.png"})
         self.assertIsInstance(res1, ToolImage)
         meta1 = json.loads(res1.text)
@@ -139,22 +139,25 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meta1["path"], "/work/cat.png")
         sid = (await manager.list(executor.owner))[0]["sandbox_id"]
         self.assertEqual(manager.own(executor.owner, sid)["files"]["cat.png"], _tiny_png())
-        self.assertEqual(recorded_usage[-1]["model"], "gemini-3.1-flash-image")
+        self.assertEqual((recorded_usage[-1]["provider"], recorded_usage[-1]["model"]), ("agy", "gemini-3.1-flash-image"))
+        self.assertEqual(seen, [("/agy/v1/images/generations", "gemini-3.1-flash-image")])
 
-        # 2. Primary 503 -> automatic fallback to gpt-image-2.5 via /images/generations
-        fail_chat = True
+        # 2. agy busy -> automatic fallback to gpt-image-2.6 on cliproxy
+        fail_agy = True
         res2 = await registry.execute(turn, "generate_image", {"prompt": "赛博朋克企鹅", "path": "memes/penguin"})
         self.assertIsInstance(res2, ToolImage)
         meta2 = json.loads(res2.text)
         self.assertTrue(meta2["ok"])
-        self.assertEqual(meta2["model"], "gpt-image-2.5")
+        self.assertEqual(meta2["model"], "gpt-image-2.6")
         self.assertEqual(meta2["path"], "/work/memes/penguin.png")
         self.assertEqual(manager.own(executor.owner, sid)["files"]["memes/penguin.png"], _tiny_png())
-        self.assertEqual(recorded_usage[-1]["model"], "gpt-image-2.5")
+        self.assertEqual((recorded_usage[-1]["provider"], recorded_usage[-1]["model"]), ("cliproxy", "gpt-image-2.6"))
+        self.assertEqual(seen[1:], [("/agy/v1/images/generations", "gemini-3.1-flash-image"),
+                                    ("/v1/images/generations", "gpt-image-2.6")])
         progress.say.assert_awaited_once_with("出图服务失败，我再尝试备用服务。")
         self.assertFalse(turn.delivered)  # enqueue is not a delivery receipt
 
-    async def test_safe_errors_for_both_routes(self):
+    async def test_safe_errors(self):
         secret = "TEST_KEY Authorization Bearer TEST_TOKEN https://TEST_USER:TEST_PASS@TEST_HOST/?sig=TEST_SIG"
         prompt = "TEST_PRIVATE_PROMPT"
         payloads = [
@@ -168,30 +171,22 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
             (f"<html>{secret} {prompt}</html>", None, None, False),
             ([secret], None, None, False),
         ]
-        for route in (image_gen._generate_via_chat, image_gen._generate_via_images_api):
-            for body, code, excerpt, restricted in payloads:
-                with self.subTest(route=route.__name__, body=body):
-                    response = httpx.Response(400, text=body) if isinstance(body, str) else httpx.Response(400, json=body)
-                    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: response)) as client:
-                        with self.assertRaises(image_gen.ImageProviderError) as caught:
-                            await route(client, "https://TEST_HOST", "TEST_KEY", "TEST_MODEL", prompt)
-                    result = str(caught.exception)
-                    self.assertEqual(caught.exception.restricted, restricted)
-                    if code:
-                        self.assertIn(code, result)
-                    if excerpt:
-                        self.assertIn(excerpt, result)
-                    for forbidden in ("TEST_KEY", "Authorization", "TEST_TOKEN", "TEST_USER", "TEST_PASS",
-                                      "TEST_HOST", "TEST_SIG", prompt, "TEST_BASE64", "<html>"):
-                        self.assertNotIn(forbidden, result)
-                    self.assertLess(len(result), 150)
-
-    async def test_http_success_with_filtered_finish_reason_is_not_empty_or_retryable(self):
-        body = {'choices': [{'finish_reason': 'content_filter', 'message': {}}]}
-        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))) as client:
-            with self.assertRaisesRegex(image_gen.ImageProviderError, 'code=content_filter') as caught:
-                await image_gen._generate_via_chat(client, 'https://example.test', 'TEST_KEY', 'TEST', 'TEST')
-        self.assertTrue(caught.exception.restricted)
+        for body, code, excerpt, restricted in payloads:
+            with self.subTest(body=body):
+                response = httpx.Response(400, text=body) if isinstance(body, str) else httpx.Response(400, json=body)
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: response)) as client:
+                    with self.assertRaises(image_gen.ImageProviderError) as caught:
+                        await image_gen._generate(client, "https://TEST_HOST", "TEST_KEY", "TEST_MODEL", prompt)
+                result = str(caught.exception)
+                self.assertEqual(caught.exception.restricted, restricted)
+                if code:
+                    self.assertIn(code, result)
+                if excerpt:
+                    self.assertIn(excerpt, result)
+                for forbidden in ("TEST_KEY", "Authorization", "TEST_TOKEN", "TEST_USER", "TEST_PASS",
+                                  "TEST_HOST", "TEST_SIG", prompt, "TEST_BASE64", "<html>"):
+                    self.assertNotIn(forbidden, result)
+                self.assertLess(len(result), 150)
 
     async def test_restrictions_stop_and_transient_errors_fallback(self):
         cases = [
@@ -202,7 +197,7 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
              2, "code=insufficient_quota"),
             ([{"message": "high demand"}, {"code": "copyright_violation", "message": "copyright"}],
              2, "code=copyright_violation"),
-            ([None, None], 2, "images_api_error"),
+            ([None, None], 2, "cliproxy_image_error"),
             (["stalled"], 1, "结果未知"),
             ([httpx.ReadError("TEST_SECRET")], 1, "结果未知"),
             ([{"message": "bad gateway"}], 1, "结果未知"),
@@ -221,9 +216,10 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(503 if len(paths) == 1 else 429, json={"error": error})
             client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
             turn = SimpleNamespace(context=SimpleNamespace(platform=None))
-            profile = SimpleNamespace(base_url="https://TEST_HOST", api_key="TEST_KEY")
+            routes = [(SimpleNamespace(provider=provider, base_url="https://TEST_HOST", api_key="TEST_KEY"), "TEST_MODEL")
+                      for provider in ("agy", "cliproxy")]
             with self.subTest(errors=errors), patch.object(image_gen, "REQUEST_SECONDS", .1), patch.object(image_gen, "enabled", return_value=True), \
-                    patch.object(image_gen, "_cliproxy_profile", return_value=profile), \
+                    patch.object(image_gen, "_routes", return_value=routes), \
                     patch.object(image_gen.httpx, "AsyncClient", return_value=client):
                 result = json.loads(await image_gen.execute(turn, {"prompt": "TEST_PRIVATE_PROMPT"}))
             self.assertEqual(len(paths), count)
