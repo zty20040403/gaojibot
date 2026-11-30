@@ -166,6 +166,27 @@ class TurnJournal:
             raise RuntimeError("turn was not stored")
         return self._row_to_turn(stored)
 
+    def record_tail_cuts(self, scope: ConversationScope, turn_id: int, *,
+                         first_trigger_id: int, snapshot_before_id: int) -> tuple[int, int]:
+        """Freeze the batch's first trigger and the exclusive snapshot boundary once."""
+        with self._transaction() as cursor:
+            row = cursor.execute(
+                """UPDATE agent_turns SET tail_cut_ids = COALESCE(tail_cut_ids, ?::bigint[])
+                WHERE turn_id = ? AND scope_key = ? RETURNING tail_cut_ids""",
+                ([first_trigger_id, snapshot_before_id], turn_id, scope.key),
+            ).fetchone()
+        return tuple(row["tail_cut_ids"])
+
+    def tail_cut_points(self, scope: ConversationScope, *, after_id: int) -> list[int]:
+        with self._transaction() as cursor:
+            rows = cursor.execute(
+                """SELECT DISTINCT unnest(COALESCE(tail_cut_ids, ARRAY[trigger_canonical_message_id])) AS cut
+                FROM agent_turns WHERE scope_key = ? AND trigger_canonical_message_id > ?
+                ORDER BY cut""",
+                (scope.key, after_id),
+            ).fetchall()
+        return [int(row["cut"]) for row in rows]
+
     def recent_trace_summaries(self, *, limit: int = 50) -> list[dict[str, object]]:
         """Return recent operational trace metadata without conversation content."""
         bounded = min(max(int(limit), 1), 200)

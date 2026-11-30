@@ -152,9 +152,10 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meta2["path"], "/work/memes/penguin.png")
         self.assertEqual(manager.own(executor.owner, sid)["files"]["memes/penguin.png"], _tiny_png())
         self.assertEqual((recorded_usage[-1]["provider"], recorded_usage[-1]["model"]), ("cliproxy", "gpt-image-2.6"))
-        self.assertEqual(seen[1:], [("/agy/v1/images/generations", "gemini-3.1-flash-image"),
-                                    ("/v1/images/generations", "gpt-image-2.6")])
-        progress.say.assert_awaited_once_with("出图服务失败，我再尝试备用服务。")
+        self.assertEqual(seen[1:], [("/agy/v1/images/generations", "gemini-3.1-flash-image")] * 2
+                         + [("/v1/images/generations", "gpt-image-2.6")])
+        self.assertEqual(progress.say.await_count, 2)
+        progress.say.assert_awaited_with("出图没成功，我再试一次。")
         self.assertFalse(turn.delivered)  # enqueue is not a delivery receipt
 
     async def test_safe_errors(self):
@@ -201,6 +202,8 @@ class GenerateImageTests(unittest.IsolatedAsyncioTestCase):
             (["stalled"], 1, "结果未知"),
             ([httpx.ReadError("TEST_SECRET")], 1, "结果未知"),
             ([{"message": "bad gateway"}], 1, "结果未知"),
+            ([{"message": "upstream returned an unsupported, blocked or incomplete media response"},
+              {"message": "high demand"}], 2, "cliproxy_images_api_http_429"),
         ]
         for errors, count, expected in cases:
             paths = []

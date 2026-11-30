@@ -282,7 +282,7 @@ class PlatformChatService:
                 checkpoint = (_TurnCheckpoint(turn, media_session, turn_trace, checkpoint_sink, checkpoint_state)
                               if checkpoint_sink is not None else None)
                 group_context, memory_context, quoted = await self.context.db_call(
-                    turn_window, self.context, inbound, selected_profile)
+                    turn_window, self.context, inbound, selected_profile, journal_turn_id=journal_turn_id)
                 context_parts = [quoted] if quoted else []
                 input_images, image_warnings = await media_session.input_images() if media_session is not None else ((), '')
                 if image_warnings:

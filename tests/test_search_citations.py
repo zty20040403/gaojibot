@@ -86,8 +86,8 @@ class CitationStreamingTests(unittest.IsolatedAsyncioTestCase):
             reasoning_preferences=SimpleNamespace(get_explicit=lambda _: None),
         )
 
-        async def db_call(func, *args):
-            return func(*args)
+        async def db_call(func, *args, **kwargs):
+            return func(*args, **kwargs)
 
         app.db_call = db_call
         registry = Mock()

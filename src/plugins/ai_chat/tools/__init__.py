@@ -12,7 +12,6 @@ def _base_registry() -> ToolRegistry:
     from .browser_takeover import HANDLERS as TAKEOVER_HANDLERS
     from .voice_call import HANDLERS as VOICE_CALL_HANDLERS
     from .history import HANDLERS as HISTORY_HANDLERS
-    from .impressions import HANDLERS as IMPRESSION_HANDLERS
     from .memory import HANDLERS as MEMORY_HANDLERS
     from .sources import HANDLERS as SOURCE_HANDLERS
     from .stickers import HANDLERS as STICKER_HANDLERS
@@ -25,7 +24,7 @@ def _base_registry() -> ToolRegistry:
     from .schedules import HANDLERS as SCHEDULE_HANDLERS
 
     return ToolRegistry(handler for handler in (
-        *HISTORY_HANDLERS, *IMPRESSION_HANDLERS, *MEMORY_HANDLERS, *SOURCE_HANDLERS, *STICKER_HANDLERS,
+        *HISTORY_HANDLERS, *MEMORY_HANDLERS, *SOURCE_HANDLERS, *STICKER_HANDLERS,
         *OWNED_SANDBOX_HANDLERS, *TAKEOVER_HANDLERS, *IMAGE_GEN_HANDLERS, *PROGRESS_HANDLERS, *PROMISE_HANDLERS,
         *RECALL_HANDLERS, *BACKGROUND_HANDLERS, *SCHEDULE_HANDLERS, *VOICE_CALL_HANDLERS
     ) if handler.platform_neutral)

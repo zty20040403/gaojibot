@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 from pathlib import Path
@@ -81,6 +82,23 @@ class PromiseTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(SystemExit, message):
                     exec(script, {})
                 self.assertEqual([(c.args[0][3], c.kwargs['timeout']) for c in run.call_args_list], [('add', 23), ('diff', 5)])
+
+    def test_sync_only_stages_promises_and_leaves_legacy_files_alone(self):
+        root = Path(self.tmp.name)
+        (root / '.git').mkdir()
+        (root / 'people').mkdir()
+        legacy = {'people/TEST_MEMBER.md': 'TEST_OLD_CARD', 'stances.md': 'TEST_OLD_STANCE'}
+        for name, text in legacy.items():
+            (root / name).write_text(text, encoding='utf-8')
+        payload = {'writes': {'promises.md': base64.b64encode(b'TEST_PROMISE').decode('ascii')}}
+        script = _CONTAINER_SYNC_SCRIPT.replace('/work/.gaoji/self', self.tmp.name)
+        with patch('sys.stdin', io.StringIO(json.dumps(payload))), \
+                patch('subprocess.run', return_value=SimpleNamespace(returncode=0)) as run:
+            exec(script, {})
+        self.assertEqual(run.call_args_list[0].args[0][3:], ['add', '--', 'promises.md'])
+        self.assertEqual((root / 'promises.md').read_text(), 'TEST_PROMISE')
+        for name, original in legacy.items():
+            self.assertEqual((root / name).read_text(encoding='utf-8'), original)
 
     def test_parse_when_and_units(self):
         ts1, iso1 = parse_when("10m", now=1000)

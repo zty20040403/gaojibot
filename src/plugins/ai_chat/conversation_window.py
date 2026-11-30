@@ -7,7 +7,9 @@ request prefix stays byte-identical between moves and provider caches keep hitti
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from contextlib import contextmanager
+from itertools import groupby
 import json
 import threading
 import time
@@ -17,6 +19,7 @@ from src.bot_storage import DatabaseSource, open_store_connection
 from .conversation_scope import ConversationScope
 from .ledger import MessageLedger
 from .timeline import estimate_tokens, is_noise, render_line
+from .turn_journal import TurnJournal
 
 MAX_TAIL_ROWS = 3000
 MEMORY_TOKENS = 3000
@@ -79,30 +82,6 @@ class ConversationStore:
             )
         return text
 
-    def memories_to_tidy(self) -> list[tuple[str, str]]:
-        """Memories written since their last tidy."""
-        with self._transaction() as cursor:
-            rows = cursor.execute(
-                """SELECT scope_key, content FROM conversation_memory
-                WHERE content <> '' AND (tidied_at IS NULL OR updated_at > tidied_at)""",
-            ).fetchall()
-        return [(str(row["scope_key"]), str(row["content"])) for row in rows]
-
-    def save_tidied(self, scope_key: str, original: str, tidied: str) -> bool:
-        """Replace a memory with its tidied text unless it changed meanwhile."""
-        now = int(time.time())
-        with self._transaction() as cursor:
-            row = cursor.execute("SELECT content FROM conversation_memory WHERE scope_key = ? FOR UPDATE",
-                                 (scope_key,)).fetchone()
-            if row is None or str(row["content"]) != original:
-                return False
-            cursor.execute(
-                """UPDATE conversation_memory SET content = ?, previous_content = ?, updated_at = ?, tidied_at = ?
-                WHERE scope_key = ?""",
-                (tidied, original, now, now, scope_key),
-            )
-        return True
-
     @staticmethod
     def _scrub_media_urls(messages: list) -> list:
         cleaned = []
@@ -157,9 +136,16 @@ class ConversationStore:
 
 def build_tail(ledger: MessageLedger, store: ConversationStore, scope: ConversationScope, *,
                high_tokens: int, exclude_ids: frozenset[int] = frozenset(),
-               before_id: int | None = None) -> str:
+               before_id: int | None = None, journal: TurnJournal | None = None,
+               turn_id: int | None = None, trigger_ids: tuple[int, ...] = ()) -> tuple[str, ...]:
     anchor = store.tail_after(scope.key)
     rows = ledger.history(scope, after_id=anchor, limit=MAX_TAIL_ROWS, newest=True)
+    if journal is not None and turn_id is not None:
+        snapshot = before_id if before_id is not None else max(
+            (message.canonical_message_id for message in rows), default=anchor) + 1
+        _, before_id = journal.record_tail_cuts(
+            scope, turn_id, first_trigger_id=min(trigger_ids), snapshot_before_id=snapshot,
+        )
     lines = [(message.canonical_message_id, render_line(message, max_chars=2000)) for message in rows
              if message.canonical_message_id not in exclude_ids
              and (before_id is None or message.canonical_message_id < before_id)
@@ -177,4 +163,8 @@ def build_tail(ledger: MessageLedger, store: ConversationStore, scope: Conversat
         if keep:
             store.set_tail_after(scope.key, keep[0][0] - 1)
         lines = keep
-    return "\n".join(line for _, line in lines)
+    cuts = journal.tail_cut_points(scope, after_id=anchor) if journal is not None else []
+    return tuple(
+        "\n".join(line for _, line in piece)
+        for _, piece in groupby(lines, key=lambda item: bisect_right(cuts, item[0]))
+    )

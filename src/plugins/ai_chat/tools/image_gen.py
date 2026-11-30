@@ -67,7 +67,9 @@ def _profile(context, provider: str):
 def _routes(context):
     primary = os.environ.get("AI_IMAGE_GEN_MODEL", "").strip() or "gemini-3.1-flash-image"
     fallback = os.environ.get("AI_IMAGE_GEN_FALLBACK_MODEL", "").strip() or "gpt-image-2.6"
-    return [(profile, model) for profile, model in ((_profile(context, "agy"), primary), (_profile(context, "cliproxy"), fallback))
+    # agy gets a second try: its accounts rotate, and Gemini now and then answers without a usable image.
+    agy = _profile(context, "agy")
+    return [(profile, model) for profile, model in ((agy, primary), (agy, primary), (_profile(context, "cliproxy"), fallback))
             if profile is not None]
 
 
@@ -115,7 +117,8 @@ class ImageProviderError(RuntimeError):
         message = fields.get("message")
         message = message.strip().casefold() if isinstance(message, str) else ""
         self.uncertain = response.status_code == 408 or (response.status_code >= 500 and not (
-            message == "high demand" or code in {"insufficient_quota", "quota_exceeded", "rate_limit_exceeded"}))
+            message == "high demand" or "incomplete media response" in message
+            or code in {"insufficient_quota", "quota_exceeded", "rate_limit_exceeded"}))
         excerpt = next((phrase for phrase in _EXCERPTS if phrase in message), None)
         details = [f"{route}_http_{response.status_code}"]
         if code is not None:
@@ -172,7 +175,7 @@ async def execute(turn, arguments):
     async with httpx.AsyncClient(timeout=REQUEST_SECONDS, trust_env=False, follow_redirects=False) as client:
         for profile, used_model in _routes(turn.context):
             if errors and progress_enabled(turn.context):
-                await turn.context.platform.progress.say("出图服务失败，我再尝试备用服务。")
+                await turn.context.platform.progress.say("出图没成功，我再试一次。")
             try:
                 async with asyncio.timeout(REQUEST_SECONDS):
                     raw_bytes, in_tokens, out_tokens = await _generate(client, profile.base_url, profile.api_key, used_model, prompt)

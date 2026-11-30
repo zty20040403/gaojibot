@@ -205,7 +205,6 @@ class Settings:
     embedding_model: str
     embedding_dimensions: int
     embedding_timeout_seconds: int
-    dream_profile: str
     admin_enabled: bool
     admin_secret_file: str
     admin_origin: str
@@ -512,7 +511,6 @@ class Settings:
                 integer("AI_EMBEDDING_TIMEOUT_SECONDS", 30),
                 5,
             ),
-            dream_profile=environment.get("AI_DREAM_PROFILE", "").strip(),
             admin_enabled=boolean("AI_ADMIN_ENABLED", False),
             admin_secret_file=environment.get("AI_ADMIN_SECRET_FILE", "").strip(),
             admin_origin=environment.get("AI_ADMIN_ORIGIN", "").strip().rstrip("/"),

@@ -39,6 +39,10 @@ INSTALL_FILE_SCRIPT = """
 import os, shutil, sys, uuid
 source, target, readonly = sys.argv[1], sys.argv[2], sys.argv[3] == '1'
 parts = target.split('/')[2:]
+# Read-only handoffs live under upstream/; everything else in /workspace is the
+# sandbox's own, including directories its root shell created.
+if not readonly and parts[0] == 'upstream':
+    raise ValueError('upstream is read-only')
 fd = os.open('/workspace', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 try:
     for part in parts[:-1]:
@@ -54,12 +58,8 @@ try:
         if readonly:
             os.fchown(child, 0, 0)
             os.fchmod(child, 0o755)
-        else:
-            if created:
-                os.fchown(child, 1000, 1000)
-            owner = os.fstat(child).st_uid
-            if owner != 1000:
-                raise ValueError('Directory is not writable by sandbox')
+        elif created:
+            os.fchown(child, 1000, 1000)
         os.close(fd)
         fd = child
     temporary = '.upload-' + uuid.uuid4().hex

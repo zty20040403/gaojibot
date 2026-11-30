@@ -5,17 +5,20 @@ from datetime import datetime
 import json
 from types import SimpleNamespace
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.agent_loop import _build_messages
-from src.plugins.ai_chat.application.turn_context import render_memory
+from src.plugins.ai_chat.application.turn_context import render_memory, turn_window
 from src.plugins.ai_chat.conversation_scope import ConversationScope
 from src.plugins.ai_chat.conversation_window import ConversationStore, build_tail
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.message_ir import MessageBody, TextNode
+from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey, InboundMessage
 from src.plugins.ai_chat.prompt import system_prompt
+from src.plugins.ai_chat.self_files import PromiseItem, SelfFilesStore
 from src.plugins.ai_chat.tools import history as history_tool
 from src.plugins.ai_chat.tools import memory as memory_tool
 from src.plugins.ai_chat.tools.state import ToolContext, TurnState
@@ -76,36 +79,79 @@ class WindowTests(unittest.IsolatedAsyncioTestCase):
         for index in range(30):
             self.say(f"消息{index} " + "字" * 40, at=DAY + index)
         first = build_tail(self.ledger, self.store, self.scope, high_tokens=10_000)
-        self.assertIn("消息0", first)
+        self.assertIn("消息0", "\n".join(first))
         self.assertEqual(self.store.tail_after(self.scope.key), 0)
         small = build_tail(self.ledger, self.store, self.scope, high_tokens=500)
         anchor = self.store.tail_after(self.scope.key)
         self.assertGreater(anchor, 0)
-        self.assertNotIn("消息0 ", small)
+        self.assertNotIn("消息0 ", "\n".join(small))
         self.say("新来的一条", at=DAY + 100)
         again = build_tail(self.ledger, self.store, self.scope, high_tokens=500)
         self.assertEqual(self.store.tail_after(self.scope.key), anchor)
-        self.assertTrue(again.startswith(small.split("\n")[0]))
+        self.assertTrue(again[0].startswith(small[0].split("\n")[0]))
         current = self.ids[-1]
-        self.assertNotIn("新来的一条", build_tail(self.ledger, self.store, self.scope, high_tokens=500,
-                                              exclude_ids=frozenset({current})))
+        self.assertNotIn("新来的一条", "\n".join(build_tail(self.ledger, self.store, self.scope, high_tokens=500,
+                                                        exclude_ids=frozenset({current}))))
 
-    async def test_memory_append_write_secret_guard_and_tidy_conflict(self):
+    async def test_memory_append_write_and_secret_guard(self):
         self.assertTrue((await self.call(memory_tool, "memory_append", line="小明：喜欢叫我高高（10-31 #1）"))["ok"])
         await self.call(memory_tool, "memory_append", line="- 群规：不刷屏")
         content = self.store.memory(self.scope.key)
         self.assertEqual(content.splitlines(), ["- 小明：喜欢叫我高高（10-31 #1）", "- 群规：不刷屏"])
         self.assertFalse((await self.call(memory_tool, "memory_append", line="密码: hunter2"))["ok"])
-        await self.call(memory_tool, "memory_write", content="## 群里\n- 群规：不刷屏\n")
-        original = self.store.memory(self.scope.key)
-        self.assertEqual([key for key, _ in self.store.memories_to_tidy()], [self.scope.key])
-        self.assertFalse(self.store.save_tidied(self.scope.key, "stale text", "## x"))
-        self.assertTrue(self.store.save_tidied(self.scope.key, original, "## 群里\n- 不刷屏\n"))
-        self.assertEqual(self.store.memories_to_tidy(), [])
+        rewritten = "## 群里\n- 群规：不刷屏\n"
+        result = await self.call(memory_tool, "memory_write", content=rewritten)
+        self.assertEqual(result, {"ok": True, "chars": len(rewritten)})
+        self.assertEqual(self.store.memory(self.scope.key), rewritten)
+        self.assertFalse((await self.call(memory_tool, "memory_write", content="密码: TEST_SECRET"))["ok"])
+        self.assertEqual(self.store.memory(self.scope.key), rewritten)
 
     def test_memory_is_capped_with_a_note(self):
         self.assertEqual(render_memory(""), "")
+        self.assertEqual(render_memory("字" * 2400), "字" * 2400)
+        self.assertIn("记忆快满了", render_memory("字" * 2401))
+        self.assertNotIn("后面的没加载", render_memory("字" * 3000))
         self.assertIn("后面的没加载", render_memory("\n".join("- 条目" + "字" * 50 for _ in range(200))))
+
+    def test_turn_keeps_memory_and_promises_but_ignores_legacy_self_files(self):
+        account = AccountKey("qq-official", "TEST_APP", "test")
+        endpoint = EndpointKey(account, "group", "TEST_GROUP")
+        actor = ActorKey(account, "group_member", "TEST_GROUP", "TEST_MEMBER")
+        inbound = InboundMessage(
+            endpoint=endpoint, actor=actor, event_id="TEST_EVENT", native_message_id="TEST_CURRENT",
+            sender_display="TEST_MEMBER", platform_role="", body=MessageBody((TextNode(0, "你记了我啥"),)),
+            mentions_bot=True, reply_to_native_message_id=None, occurred_at=DAY, reply_credential=None,
+        )
+        memory = "## 人\n- TEST_MEMBER：喜欢 Python（11-18 #42）\n"
+        self.store.write_memory(endpoint.scope.key, memory)
+        with tempfile.TemporaryDirectory() as folder:
+            files = SelfFilesStore(folder)
+            directory = files.scope_dir(endpoint.scope.key)
+            (directory / "people").mkdir(parents=True)
+            legacy = {
+                "people/TEST_MEMBER.md": f"# TEST_MEMBER\n<!-- actor:{actor.key} -->\nTEST_OLD_CARD\n",
+                "stances.md": '# 本群过往看法（原话）\n- #42: "我喜欢 TEST_OLD_STANCE"\n',
+                ".meta.json": '{"last_consolidated_at": 123}',
+            }
+            for name, text in legacy.items():
+                (directory / name).write_text(text, encoding="utf-8")
+            files.write_promises(endpoint.scope.key, [PromiseItem("test_promise", DAY, "TEST_DATE", "TEST_MEMBER", "TEST_FOLLOW_UP")])
+            app = SimpleNamespace(message_ledger=self.ledger, conversations=self.store, self_files=files)
+            with patch.object(files, "_safe_read", wraps=files._safe_read) as read:
+                tail, rendered_memory, extra = turn_window(app, inbound, SimpleNamespace())
+            self.assertEqual([call.args[0].name for call in read.call_args_list], ["promises.md"])
+            messages = _build_messages("你记了我啥", group_context=tail, memory_context=rendered_memory,
+                                       tool_context=extra, system_prompt=system_prompt())
+            text = "\n".join(message["content"] for message in messages)
+            self.assertIn("[记忆]", text)
+            self.assertIn(memory.strip(), text)
+            self.assertIn("[未兑现的承诺]", text)
+            self.assertIn("TEST_FOLLOW_UP", text)
+            for removed in ("[对说话人的印象]", "[本群过往看法]", "TEST_OLD_CARD", "TEST_OLD_STANCE"):
+                self.assertNotIn(removed, text)
+            for name, original in legacy.items():
+                self.assertEqual((directory / name).read_text(encoding="utf-8"), original)
+        self.assertEqual(self.store.memory(endpoint.scope.key), memory)
 
     def test_chat_layout_puts_stable_parts_first_and_new_message_last(self):
         messages = _build_messages("在吗", group_context="[08-11 12:00 小明 #1] hi",

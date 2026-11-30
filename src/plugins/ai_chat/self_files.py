@@ -1,10 +1,7 @@
-"""Per-conversation self directory (/work/.gaoji/self/) with fast host mirror & git sync.
+"""Per-conversation promises (promises.md) with a host mirror and container git sync.
 
-Stores per-group impression cards (people/*.md), promises (promises.md), and
-stances (stances.md) without adding any database tables. Reads come from a fast
-per-scope mirror under AI_STATE_DIR so cold/sleeping containers are never woken
-for normal chat turns; writes sync and commit into `/work/.gaoji/self/` git repo.
-Corrupted or missing files always degrade to empty so chat never fails.
+Reads use the per-scope mirror under AI_STATE_DIR without waking containers.
+Writes sync and commit promises.md into the /work/.gaoji/self/ git repo.
 """
 
 from __future__ import annotations
@@ -19,36 +16,11 @@ from pathlib import Path
 import re
 import time
 
-from .stances import MAX_STANCES_BYTES
-from .tools.memory import looks_like_secret
-
-MAX_CARD_CHARS = 600
-MAX_PERSON_CARDS_IN_TURN = 6
 MAX_PROMISES_IN_TURN = 5
-
-_SAFE_SLUG_RE = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff_-]+")
-_ACTOR_MARKER_RE = re.compile(r"<!--\s*actor:([^\s>]+)\s*-->")
-_HEADER_NAME_RE = re.compile(r"^#\s*(.+?)\s*$", re.MULTILINE)
 
 
 def scope_digest(scope_key: str) -> str:
     return hashlib.sha256(scope_key.encode("utf-8")).hexdigest()[:24]
-
-
-def person_filename(actor_key: str, display: str) -> str:
-    slug = _SAFE_SLUG_RE.sub("_", (display or "").strip()).strip("_-")[:24] or "member"
-    suffix = hashlib.sha256(actor_key.encode("utf-8")).hexdigest()[:8]
-    return f"{slug}-{suffix}.md"
-
-
-def parse_actor_marker(text: str) -> str:
-    match = _ACTOR_MARKER_RE.search(text or "")
-    return match.group(1).strip() if match else ""
-
-
-def parse_card_name(text: str) -> str:
-    match = _HEADER_NAME_RE.search(text or "")
-    return match.group(1).strip() if match else ""
 
 
 @dataclass(frozen=True)
@@ -117,7 +89,7 @@ def git(*args, allowed=(0,)):
         sys.exit('git ' + args[0] + ' failed')
     return rc
 
-(root / 'people').mkdir(parents=True, exist_ok=True)
+root.mkdir(parents=True, exist_ok=True)
 if not (root / '.git').exists():
     git('init', '-q')
     git('config', 'user.name', 'gaoji')
@@ -132,22 +104,15 @@ for rel, b64 in (payload.get('writes') or {}).items():
     tmp.write_bytes(base64.b64decode(b64))
     os.replace(tmp, p)
 
-for rel in (payload.get('deletes') or []):
-    p = (root / rel).resolve()
-    if root.resolve() not in p.parents:
-        continue
-    if p.is_file():
-        p.unlink()
-
 msg = payload.get('message') or 'update self'
-git('add', '-A')
+git('add', '--', 'promises.md')
 if git('diff', '--cached', '--quiet', allowed=(0, 1)) == 1:
     git('commit', '-q', '-m', msg)
 """
 
 
 class SelfFilesStore:
-    """Thread-safe host mirror + container git sync for per-group self files."""
+    """Host mirror and container git sync for per-conversation promises."""
 
     def __init__(self, state_dir: str | Path, *, logger=None) -> None:
         self.base_dir = Path(state_dir) / "self"
@@ -170,129 +135,6 @@ class SelfFilesStore:
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         tmp.write_text(content, encoding="utf-8")
         os.replace(tmp, path)
-
-    # --- People impression cards ---
-
-    def _find_person_file(self, scope_key: str, *, actor_key: str = "", name: str = "") -> Path | None:
-        people_dir = self.scope_dir(scope_key) / "people"
-        if not people_dir.is_dir():
-            return None
-        needle_actor = actor_key.strip()
-        needle_name = name.strip().casefold()
-        for entry in sorted(people_dir.iterdir(), key=lambda p: p.name):
-            if not entry.is_file() or entry.suffix != ".md":
-                continue
-            text = self._safe_read(entry)
-            if not text:
-                continue
-            marker = parse_actor_marker(text)
-            if needle_actor and marker == needle_actor:
-                return entry
-            header = parse_card_name(text).casefold()
-            if needle_name and (header == needle_name or entry.stem.casefold().startswith(needle_name + "-")):
-                return entry
-        return None
-
-    def read_person(self, scope_key: str, *, actor_key: str = "", name: str = "") -> str:
-        path = self._find_person_file(scope_key, actor_key=actor_key, name=name)
-        if path is None:
-            return ""
-        text = self._safe_read(path)
-        return "\n".join(line for line in text.splitlines() if not _ACTOR_MARKER_RE.fullmatch(line.strip())).strip()
-
-    def write_person(self, scope_key: str, *, actor_key: str, display: str, body: str) -> tuple[str, str]:
-        clean_body = (body or "").strip()[:MAX_CARD_CHARS]
-        if not clean_body:
-            raise ValueError("印象内容不能为空。")
-        if looks_like_secret(clean_body):
-            raise ValueError("印象卡不能保存密码、密钥或验证码。")
-        existing = self._find_person_file(scope_key, actor_key=actor_key)
-        people_dir = self.scope_dir(scope_key) / "people"
-        target = existing or (people_dir / person_filename(actor_key, display))
-        clean_display = " ".join((display or "群友").split())[:40] or "群友"
-        rendered = f"# {clean_display}\n<!-- actor:{actor_key} -->\n{clean_body}\n"
-        self._atomic_write(target, rendered)
-        rel = f"people/{target.name}"
-        return rel, rendered
-
-    def forget_person(self, scope_key: str, *, actor_key: str = "", name: str = "") -> str | None:
-        path = self._find_person_file(scope_key, actor_key=actor_key, name=name)
-        if path is None:
-            return None
-        rel = f"people/{path.name}"
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            return None
-        return rel
-
-    def select_impressions_for_batch(
-        self,
-        scope_key: str,
-        speakers: list[tuple[str, str]],
-        *,
-        max_cards: int = MAX_PERSON_CARDS_IN_TURN,
-    ) -> list[str]:
-        """Load impression cards ONLY for speakers appearing in the current batch."""
-        if not speakers:
-            return []
-        selected: list[str] = []
-        seen_paths: set[Path] = set()
-        for actor_key, display in speakers:
-            path = self._find_person_file(scope_key, actor_key=actor_key, name=display)
-            if path is None or path in seen_paths:
-                continue
-            text = self._safe_read(path)
-            if not text:
-                continue
-            cleaned = "\n".join(
-                line for line in text.splitlines() if not _ACTOR_MARKER_RE.fullmatch(line.strip())
-            ).strip()
-            if not cleaned:
-                continue
-            seen_paths.add(path)
-            selected.append(cleaned)
-            if len(selected) >= max_cards:
-                break
-        return selected
-
-    def list_people_summary(self, scope_key: str) -> list[dict[str, str]]:
-        people_dir = self.scope_dir(scope_key) / "people"
-        if not people_dir.is_dir():
-            return []
-        result: list[dict[str, str]] = []
-        for entry in sorted(people_dir.iterdir(), key=lambda p: p.name):
-            if not entry.is_file() or entry.suffix != ".md":
-                continue
-            text = self._safe_read(entry)
-            if not text:
-                continue
-            result.append({
-                "file": entry.name,
-                "actor_key": parse_actor_marker(text),
-                "name": parse_card_name(text) or entry.stem,
-                "card": text[:MAX_CARD_CHARS],
-            })
-        return result
-
-    # --- Consolidation watermark metadata ---
-
-    def meta(self, scope_key: str) -> dict[str, object]:
-        path = self.scope_dir(scope_key) / ".meta.json"
-        raw = self._safe_read(path)
-        if not raw:
-            return {}
-        try:
-            data = json.loads(raw)
-            return data if isinstance(data, dict) else {}
-        except ValueError:
-            return {}
-
-    def save_meta(self, scope_key: str, data: dict[str, object]) -> None:
-        path = self.scope_dir(scope_key) / ".meta.json"
-        self._atomic_write(path, json.dumps(data, ensure_ascii=False))
-
-    # --- Promises & Stances helpers ---
 
     def read_promises(self, scope_key: str) -> list[PromiseItem]:
         raw = self._safe_read(self.scope_dir(scope_key) / "promises.md")
@@ -328,22 +170,6 @@ class SelfFilesStore:
         scored.sort(key=lambda entry: (entry[0], entry[1]))
         return [entry[2] for entry in scored[:limit]]
 
-    def read_stances(self, scope_key: str) -> str:
-        path = self.scope_dir(scope_key) / "stances.md"
-        try:
-            if path.is_symlink() or path.stat().st_size > MAX_STANCES_BYTES:
-                return ""
-        except OSError:
-            return ""
-        return self._safe_read(path)
-
-    def write_stances(self, scope_key: str, text: str) -> tuple[str, str]:
-        content = text.strip() + "\n" if text.strip() else ""
-        if len(content.encode("utf-8")) > MAX_STANCES_BYTES:
-            raise ValueError("立场文件超过大小限制。")
-        self._atomic_write(self.scope_dir(scope_key) / "stances.md", content)
-        return "stances.md", content
-
     # --- Container git sync ---
 
     async def sync_to_container(
@@ -352,7 +178,6 @@ class SelfFilesStore:
         owner: str,
         *,
         writes: dict[str, str] | None = None,
-        deletes: list[str] | None = None,
         commit_message: str = "update self",
         ensure_started: bool = False,
     ) -> bool:
@@ -375,7 +200,6 @@ class SelfFilesStore:
                     rel: base64.b64encode(content.encode("utf-8")).decode("ascii")
                     for rel, content in (writes or {}).items()
                 },
-                "deletes": list(deletes or ()),
                 "message": commit_message,
             }
             code, _, err = await sandbox_manager._guest_exec_raw(
@@ -399,7 +223,6 @@ class SelfFilesStore:
         owner: str,
         *,
         writes: dict[str, str] | None = None,
-        deletes: list[str] | None = None,
         commit_message: str = "update self",
     ) -> None:
         try:
@@ -411,7 +234,6 @@ class SelfFilesStore:
                 sandbox_manager,
                 owner,
                 writes=writes,
-                deletes=deletes,
                 commit_message=commit_message,
                 ensure_started=False,
             )

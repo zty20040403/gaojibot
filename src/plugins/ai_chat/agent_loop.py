@@ -206,7 +206,7 @@ def _build_messages(
     user_text: str,
     *,
     system_prompt: str,
-    group_context: str = "",
+    group_context: tuple[str, ...] | str = (),
     memory_context: str = "",
     current_user: str = "",
     tool_context: str = "",
@@ -214,8 +214,9 @@ def _build_messages(
 ) -> list[ChatMessage]:
     # Stable system and chat tail first, everything that changes last.
     messages: list[ChatMessage] = [{"role": "system", "content": system_prompt}]
-    if group_context:
-        messages.append({"role": "user", "content": "[聊天记录]\n" + group_context})
+    pieces = (group_context,) if isinstance(group_context, str) and group_context else group_context
+    for index, piece in enumerate(pieces):
+        messages.append({"role": "user", "content": ("[聊天记录]\n" if index == 0 else "") + piece})
     current = ["[现在]\n" + runtime_clock_prompt()]
     if memory_context:
         current.append("[记忆]\n" + memory_context)
@@ -394,7 +395,7 @@ async def ask_deepseek(
     user_text: str,
     *,
     system_prompt: str,
-    group_context: str = "",
+    group_context: tuple[str, ...] | str = (),
     memory_context: str = "",
     current_user: str = "",
     model: str | None = None,
@@ -501,7 +502,7 @@ async def ask_deepseek_with_tools(
     execute_tool: ToolExecutor,
     *,
     system_prompt: str,
-    group_context: str = "",
+    group_context: tuple[str, ...] | str = (),
     memory_context: str = "",
     current_user: str = "",
     tool_choice: ToolChoice = "auto",

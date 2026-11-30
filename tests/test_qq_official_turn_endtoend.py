@@ -94,6 +94,49 @@ class OfficialTurnFixture:
 
 
 class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_first_requests_keep_tail_message_prefix_and_clear_resets_it(self):
+        from src.plugins.ai_chat.message_ir import MessageBody, TextNode
+        from src.plugins.ai_chat.platform_types import ActorKey
+
+        requests = []
+
+        async def completion(**kwargs):
+            requests.append(kwargs['messages'])
+            return model_response('TEST cache answer', [], kwargs)
+
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', new=completion):
+            async with verified_ready_platform() as fake:
+                app = self.application()
+                runtime = await self.open_runtime(fake, app)
+                endpoint = EndpointKey(runtime.loaded.account, 'private', 'TEST_RUNTIME_OWNER')
+                actor = ActorKey(runtime.loaded.account, 'c2c_user', '', 'TEST_RUNTIME_OWNER')
+
+                def chatter(text):
+                    app.message_ledger.record_message(
+                        endpoint.scope, native_message_id=text, sender_native_user_id=actor.native_user_id,
+                        sender_display='TEST_MEMBER', body=MessageBody((TextNode(0, text),)),
+                        occurred_at=int(datetime.now(timezone.utc).timestamp()), actor=actor, source_endpoint=endpoint,
+                    )
+
+                chatter('TEST seed history')
+                await self.emit(fake, native='TEST_CACHE_FIRST', content='TEST first question')
+                await self.complete('TEST_CACHE_FIRST')
+                chatter('TEST between turns')
+                await self.emit(fake, native='TEST_CACHE_SECOND', content='TEST second question')
+                await self.complete('TEST_CACHE_SECOND')
+                self.assertEqual(len(requests), 2)
+                self.assertEqual(requests[1][:-2], requests[0][:-1])
+                self.assertIn('TEST between turns', requests[1][-2]['content'])
+                await self.emit(fake, native='TEST_CACHE_CLEAR', content='/clear')
+                await self.complete('TEST_CACHE_CLEAR')
+                chatter('TEST after clear')
+                await self.emit(fake, native='TEST_CACHE_THIRD', content='TEST third question')
+                await self.complete('TEST_CACHE_THIRD')
+                self.assertEqual(len(requests), 3)
+                self.assertIn('TEST after clear', requests[2][1]['content'])
+                self.assertNotIn('TEST seed history', str(requests[2]))
+                await runtime.stop()
+
     async def test_lost_scope_lease_resumes_and_sends_one_reply(self):
         started = asyncio.Event()
 

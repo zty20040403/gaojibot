@@ -4,8 +4,6 @@ from __future__ import annotations
 from ..conversation_window import MEMORY_TOKENS, build_tail
 from ..message_ir import render_prompt_text
 from ..platform_types import InboundMessage
-from ..prompt_context import quote_evidence
-from ..stances import render_stances, verified_stances
 from ..status_line import compute_status_line
 from ..timeline import estimate_tokens, render_line
 from ..turn_journal import tool_effect_labels
@@ -73,23 +71,21 @@ def build_roster(ledger, inbound: InboundMessage, *, limit: int = 80) -> str:
 
 def turn_window(
     app, inbound: InboundMessage, profile, *, extra_exclude_ids: frozenset[int] = frozenset(),
-) -> tuple[str, str, str]:
+    journal_turn_id: int | None = None,
+) -> tuple[tuple[str, ...], str, str]:
     ledger, store = app.message_ledger, getattr(app, "conversations", None)
     if ledger is None or store is None:
-        return "", "", ""
+        return (), "", ""
     scope = inbound.scope
     current = ledger.canonical_id_for_native(scope, inbound.native_message_id, endpoint=inbound.endpoint)
     exclude = frozenset((*inbound.batch_message_ids, *extra_exclude_ids, *((current,) if current is not None else ())))
     tail = build_tail(
         ledger, store, scope, high_tokens=tail_budget(profile),
         exclude_ids=exclude, before_id=current if not inbound.batch_message_ids else None,
+        journal=getattr(app, "turn_journal", None), turn_id=journal_turn_id,
+        trigger_ids=inbound.batch_message_ids or ((current,) if current is not None else ()),
     )
     parts: list[str] = []
-    speakers: list[tuple[str, str]] = [(inbound.actor.key, inbound.sender_display)]
-    for cid in inbound.batch_message_ids:
-        batched = ledger.get_in_scope(scope, cid)
-        if batched is not None and batched.direction == "inbound":
-            speakers.append((batched.sender_actor_key, batched.sender_display))
     roster = build_roster(ledger, inbound)
     if roster:
         parts.append(roster)
@@ -98,23 +94,14 @@ def turn_window(
         message = ledger.get_in_scope(scope, target) if target is not None else None
         if message is not None:
             parts.append("[引用的消息]\n" + render_line(message, max_chars=4000))
-            if message.direction == "inbound":
-                speakers.append((message.sender_actor_key, message.sender_display))
     self_files = getattr(app, "self_files", None)
     if self_files is not None:
-        cards = self_files.select_impressions_for_batch(scope.key, speakers)
-        if cards:
-            parts.append("[对说话人的印象]\n" + "\n\n".join(cards))
         promises = self_files.relevant_promises(
             scope.key,
             query_text=render_prompt_text(inbound.body),
         )
         if promises:
             parts.append("[未兑现的承诺]\n" + "\n".join(item.format_line() for item in promises))
-        stances = verified_stances(self_files, ledger, inbound.endpoint)
-        if stances:
-            prefix = quote_evidence(render_stances(stances), "past_stances", stable=True)
-            tail = f"[本群过往看法]\n{prefix}\n\n{tail}"
     status = compute_status_line(
         ledger,
         scope,
