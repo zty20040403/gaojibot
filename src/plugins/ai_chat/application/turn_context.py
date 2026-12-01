@@ -39,7 +39,7 @@ def speaker(inbound: InboundMessage) -> str:
     The @ itself is stripped from the text, so without the mark the model cannot
     tell an insult aimed at it from one between members.
     """
-    name = inbound.sender_display or "群友"
+    name = (inbound.sender_display or "群友") + ("（主人）" if inbound.from_bot_owner else "")
     return name + "（@你）" if inbound.mentions_bot and inbound.endpoint.kind == "group" else name
 
 

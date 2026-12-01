@@ -156,7 +156,7 @@ def _current_reply(cursor, handle: ExecutionHandle, message):
     return expected
 
 
-def load_turn_input(cursor, *, token, handle: ExecutionHandle, now: int, admission) -> InboundMessage:
+def load_turn_input(cursor, *, token, handle: ExecutionHandle, now: int, admission, authority) -> InboundMessage:
     assert_execution_current(cursor, token=token, handle=handle, now=now, admission=admission)
     row = cursor.execute("""SELECT m.*,i.event_id,i.received_at,i.trigger_requested
         FROM messages m JOIN qq_official_inbound_events i ON i.canonical_message_id=m.canonical_message_id
@@ -179,6 +179,7 @@ def load_turn_input(cursor, *, token, handle: ExecutionHandle, now: int, admissi
         occurred_at=row["occurred_at"], reply_credential=None,
         canonical_scope=scope if scope != handle.endpoint.scope else None,
         route_epoch=handle.route_epoch,
+        from_bot_owner=handle.endpoint.kind == "private" and authority.configured_owner(handle.actor) is not None,
     )
 
 
@@ -507,6 +508,7 @@ class OfficialTurnConsumer:
                 return decision, None, None, None
             inbound = load_turn_input(
                 cursor, token=self.token, handle=decision.handle, now=now, admission=self.store.admitted,
+                authority=self.store.authority,
             )
             checkpoint = None
             if resuming_execution_id and row['checkpoint_json'] is not None:

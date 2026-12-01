@@ -117,7 +117,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             logger=Mock(), prompt_version="TEST", db_call=self.calls,
         )
         self.consumer = OfficialTurnConsumer(
-            token=self.f.token, store=SimpleNamespace(admitted=self.f.admission),
+            token=self.f.token, store=SimpleNamespace(authority=SimpleNamespace(configured_owner=lambda actor: None),admitted=self.f.admission),
             outbox=self.outbox, journal=self.journal, database_calls=self.calls, lease_calls=self.lease_calls,
             orchestrator=self.orchestrator, command_services=CommandServices(running_tasks=self.tasks),
             transport_state=lambda: self.transport, clock=lambda: self.f.now,

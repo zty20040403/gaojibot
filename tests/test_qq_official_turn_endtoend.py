@@ -126,6 +126,7 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
                 await self.complete('TEST_CACHE_SECOND')
                 self.assertEqual(len(requests), 2)
                 self.assertEqual(requests[1][:-3], requests[0][:-1])
+                self.assertIn('（主人）：TEST first question', requests[0][-1]['content'])
                 self.assertIn('TEST between turns', requests[1][-3]['content'])
                 await self.emit(fake, native='TEST_CACHE_CLEAR', content='/clear')
                 await self.complete('TEST_CACHE_CLEAR')
@@ -250,6 +251,7 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
                 messages=json.dumps(calls[1]['messages'],ensure_ascii=False)
                 for text in ('那个','明天的会','改到几点了'):
                     self.assertIn(text,messages)
+                self.assertNotIn('（主人）',json.dumps(calls[1]['messages'][1:],ensure_ascii=False))
                 self.assertEqual(len(fake.received),1)
                 self.assertEqual(len(self.query('SELECT * FROM qq_official_turn_executions')),1)
                 await runtime.stop()

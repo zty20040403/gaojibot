@@ -223,6 +223,8 @@ class InboundMessage:
     route_epoch: int = 0
     # Trusted adapter batch membership, never parsed from user/model text.
     batch_message_ids: tuple[int, ...] = ()
+    # Trusted adapter: a private chat with the bot's configured owner, checked by identity, not name.
+    from_bot_owner: bool = False
 
     def __post_init__(self) -> None:
         _validate_target(self.endpoint, self.actor, self.reply_credential)

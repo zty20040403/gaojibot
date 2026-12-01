@@ -181,12 +181,13 @@ class WindowTests(unittest.IsolatedAsyncioTestCase):
         from src.plugins.ai_chat.application.turn_context import speaker
         from src.plugins.ai_chat.platform_types import AccountKey, EndpointKey
         account = AccountKey("qq-official", "TEST_APP", "test")
-        def inbound(kind, mentions):
-            return SimpleNamespace(sender_display="小红", mentions_bot=mentions,
+        def inbound(kind, mentions, owner=False):
+            return SimpleNamespace(sender_display="小红", mentions_bot=mentions, from_bot_owner=owner,
                                    endpoint=EndpointKey(account, kind, "TEST_ID"))
         self.assertEqual(speaker(inbound("group", True)), "小红（@你）")
         self.assertEqual(speaker(inbound("group", False)), "小红")
         self.assertEqual(speaker(inbound("private", True)), "小红")
+        self.assertEqual(speaker(inbound("private", False, owner=True)), "小红（主人）")
 
     def test_style_examples_sit_between_persona_and_rules(self):
         text = system_prompt("TEST 人设", "", "群友：TEST 问\n你：TEST 答")
