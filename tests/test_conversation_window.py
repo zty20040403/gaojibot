@@ -93,6 +93,17 @@ class WindowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("新来的一条", "\n".join(build_tail(self.ledger, self.store, self.scope, high_tokens=500,
                                                         exclude_ids=frozenset({current}))))
 
+    def test_tail_past_500_rows_keeps_its_start_until_the_token_watermark(self):
+        for index in range(510):
+            self.say(f"短{index}", at=DAY + index)
+        first = build_tail(self.ledger, self.store, self.scope, high_tokens=100_000)
+        self.assertTrue(first[0].startswith("[") and "短0" in first[0].split("\n")[0])
+        for index in range(3):
+            self.say(f"新{index}", at=DAY + 1000 + index)
+            again = build_tail(self.ledger, self.store, self.scope, high_tokens=100_000)
+            self.assertEqual(again[0].split("\n")[0], first[0].split("\n")[0])
+        self.assertEqual(self.store.tail_after(self.scope.key), 0)
+
     async def test_memory_append_write_and_secret_guard(self):
         self.assertTrue((await self.call(memory_tool, "memory_append", line="小明：喜欢叫我高高（10-31 #1）"))["ok"])
         await self.call(memory_tool, "memory_append", line="- 群规：不刷屏")

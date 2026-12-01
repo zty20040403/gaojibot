@@ -21,7 +21,6 @@ from .ledger import MessageLedger
 from .timeline import estimate_tokens, is_noise, render_line
 from .turn_journal import TurnJournal
 
-MAX_TAIL_ROWS = 3000
 MEMORY_TOKENS = 3000
 
 
@@ -139,7 +138,9 @@ def build_tail(ledger: MessageLedger, store: ConversationStore, scope: Conversat
                before_id: int | None = None, journal: TurnJournal | None = None,
                turn_id: int | None = None, trigger_ids: tuple[int, ...] = ()) -> tuple[str, ...]:
     anchor = store.tail_after(scope.key)
-    rows = ledger.history(scope, after_id=anchor, limit=MAX_TAIL_ROWS, newest=True)
+    # Every row after the mark, like Max: the tail is bounded by tokens alone, so its start
+    # holds still until the high watermark and never slides one message at a time.
+    rows = ledger.history(scope, after_id=anchor, limit=None)
     if journal is not None and turn_id is not None:
         snapshot = before_id if before_id is not None else max(
             (message.canonical_message_id for message in rows), default=anchor) + 1
@@ -151,7 +152,7 @@ def build_tail(ledger: MessageLedger, store: ConversationStore, scope: Conversat
              and (before_id is None or message.canonical_message_id < before_id)
              and not is_noise(message)]
     total = sum(estimate_tokens(line) for _, line in lines)
-    if total > high_tokens or len(rows) >= MAX_TAIL_ROWS:
+    if total > high_tokens:
         # Jump forward to about half the budget; the start then stays put again.
         keep, used = [], 0
         for item in reversed(lines):

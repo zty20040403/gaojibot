@@ -369,10 +369,13 @@ class MessageLedger:
         actor_key: str = "",
         after_id: int = 0,
         before_id: int | None = None,
-        limit: int = 50,
+        limit: int | None = 50,
         newest: bool = False,
     ) -> list[CanonicalMessage]:
-        """Visible chat rows in id order; any term may match, case-insensitively."""
+        """Visible chat rows in id order; any term may match, case-insensitively.
+
+        A limit is capped at 500; None reads every row (the chat tail, bounded by its mark).
+        """
         def like(value: str) -> str:
             escaped = value.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             return f"%{escaped}%"
@@ -396,7 +399,8 @@ class MessageLedger:
         if terms:
             clauses.append("(" + " OR ".join("lower(m.rendered_text || chr(10) || COALESCE(m.media_captions::text,'')) LIKE ? ESCAPE '\\'" for _ in terms) + ")")
             params.extend(like(term) for term in terms)
-        params.append(min(max(int(limit), 1), 500))
+        if limit is not None:
+            params.append(min(max(int(limit), 1), 500))
         with self._lock:
             rows = self._connection.execute(
                 f"""
@@ -405,7 +409,7 @@ class MessageLedger:
                 JOIN conversations AS c ON c.conversation_id = m.conversation_id
                 WHERE {' AND '.join(clauses)}
                 ORDER BY m.canonical_message_id {'DESC' if newest else 'ASC'}
-                LIMIT ?
+                {'LIMIT ?' if limit is not None else ''}
                 """,
                 tuple(params),
             ).fetchall()
