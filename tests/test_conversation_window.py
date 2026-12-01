@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from src.bot_storage import DatabaseCalls
-from src.plugins.ai_chat.agent_loop import _build_messages
+from src.plugins.ai_chat.agent_loop import TAIL_PIECE_MARK, _build_messages
 from src.plugins.ai_chat.application.turn_context import render_memory, turn_window
 from src.plugins.ai_chat.conversation_scope import ConversationScope
 from src.plugins.ai_chat.conversation_window import ConversationStore, build_tail
@@ -156,10 +156,11 @@ class WindowTests(unittest.IsolatedAsyncioTestCase):
     def test_chat_layout_puts_stable_parts_first_and_new_message_last(self):
         messages = _build_messages("在吗", group_context="[08-11 12:00 小明 #1] hi",
             memory_context="- 小明：x", current_user="小红", system_prompt=system_prompt())
-        self.assertEqual([m["role"] for m in messages], ["system", "user", "user"])
+        self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
         self.assertIn("[silence]", messages[0]["content"])
         self.assertTrue(messages[1]["content"].startswith("[聊天记录]"))
-        last = messages[2]["content"]
+        self.assertEqual(messages[2]["content"], TAIL_PIECE_MARK)
+        last = messages[3]["content"]
         self.assertTrue(last.startswith("[现在]"))
         self.assertLess(last.index("[记忆]"), last.index("[新消息]"))
         self.assertTrue(last.endswith("[新消息]\n小红：在吗"))

@@ -76,18 +76,18 @@ class TailCacheTests(unittest.TestCase):
         second_turn = self.start(second_trigger)
         second_pieces = self.window(second_trigger, second_turn)
         second = self.request(second_pieces, 'TEST second volatile')
-        self.assertEqual(second[:-2], first[:-1])
-        self.assertEqual(len(second), len(first) + 1)
+        self.assertEqual(second[:-3], first[:-1])
+        self.assertEqual(len(second), len(first) + 2)
         self.assertTrue(second[1]['content'].startswith('[聊天记录]\n'))
-        self.assertNotIn('[聊天记录]', second[2]['content'])
+        self.assertNotIn('[聊天记录]', second[3]['content'])
         self.assert_lines(second_pieces, before=second_trigger.canonical_message_id)
         third_trigger = self.say('TEST third question')
         third = self.request(self.window(third_trigger, self.start(third_trigger)))
-        self.assertEqual(third[:-2], second[:-1])
+        self.assertEqual(third[:-3], second[:-1])
         # Responses retains every user-message boundary as well.
         wire1 = _responses_request(profile(), {'messages': first})['input']
         wire2 = _responses_request(profile(), {'messages': second})['input']
-        self.assertEqual(wire2[:-2], wire1[:-1])
+        self.assertEqual(wire2[:-3], wire1[:-1])
 
     def test_arrival_between_trigger_and_start_is_deferred_without_losing_lines(self):
         self.say('TEST old history')
@@ -98,8 +98,8 @@ class TailCacheTests(unittest.TestCase):
         next_trigger = self.say('TEST next question')
         pieces = self.window(next_trigger, self.start(next_trigger))
         second = self.request(pieces)
-        self.assertEqual(second[:-2], first[:-1])
-        self.assertIn(late.rendered_text, second[-2]['content'])
+        self.assertEqual(second[:-3], first[:-1])
+        self.assertIn(late.rendered_text, second[-3]['content'])
         self.assert_lines(pieces, before=next_trigger.canonical_message_id)
 
     def test_batch_freezes_first_trigger_and_snapshot_and_never_merges_the_cuts(self):

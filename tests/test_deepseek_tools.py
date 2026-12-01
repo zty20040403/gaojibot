@@ -294,11 +294,11 @@ class DeepSeekToolLoopTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(answer, "ok")
         messages = create_completion.await_args.kwargs["messages"]
-        self.assertEqual([item["role"] for item in messages], ["system", "user", "user"])
+        self.assertEqual([item["role"] for item in messages], ["system", "user", "assistant", "user"])
         self.assertEqual(messages[0]["content"], "TEST_SYSTEM")
         self.assertIn("TEST_GROUP_CONTEXT", messages[1]["content"])
-        self.assertIn("TEST_TOOL_CONTEXT", messages[2]["content"])
-        self.assertIn("continue", messages[2]["content"])
+        self.assertIn("TEST_TOOL_CONTEXT", messages[3]["content"])
+        self.assertIn("continue", messages[3]["content"])
 
     async def test_invalid_tool_arguments_are_rejected_before_execution(self) -> None:
         tool_response = batch('search')

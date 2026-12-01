@@ -202,6 +202,9 @@ def _resolve_profile(
     return catalog.resolve_runtime(profile=profile, model=model)
 
 
+TAIL_PIECE_MARK = "（以上聊天记录已读）"
+
+
 def _build_messages(
     user_text: str,
     *,
@@ -212,11 +215,14 @@ def _build_messages(
     tool_context: str = "",
     input_images: tuple[ToolImage, ...] = (),
 ) -> list[ChatMessage]:
-    # Stable system and chat tail first, everything that changes last.
+    # Stable system and chat tail first, everything that changes last. Gemini merges
+    # consecutive user messages and reuses its cache only up to the last whole message,
+    # so each tail piece is closed by a short assistant message to keep it separate.
     messages: list[ChatMessage] = [{"role": "system", "content": system_prompt}]
     pieces = (group_context,) if isinstance(group_context, str) and group_context else group_context
     for index, piece in enumerate(pieces):
         messages.append({"role": "user", "content": ("[聊天记录]\n" if index == 0 else "") + piece})
+        messages.append({"role": "assistant", "content": TAIL_PIECE_MARK})
     current = ["[现在]\n" + runtime_clock_prompt()]
     if memory_context:
         current.append("[记忆]\n" + memory_context)
