@@ -30,7 +30,7 @@ revision 和全部表/数据保持原样。通过后逐个显式 `DROP TABLE ...
 
 当前包不再携带 `legacy_migration.py` 或 `inspect-legacy`、`migrate-legacy`、
 `verify-legacy`。它们保存在已发布历史提交
-[`23f452c9c970956207a5b6d46022cddf6731eb41`](https://github.com/zty20040403/gaojibot/tree/23f452c9c970956207a5b6d46022cddf6731eb41)
+[`23f452c9c970956207a5b6d46022cddf6731eb41`](https://github.com/airKenneth/gaojibot/tree/23f452c9c970956207a5b6d46022cddf6731eb41)
 （schema head 为 0113），不是把旧导入器直接拿来写新版 schema。
 
 先停止所有旧/新 Bot 写入者，完整备份旧目录；如果已有 PG 数据，也先做完整

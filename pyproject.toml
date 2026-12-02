@@ -33,9 +33,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/zty20040403/gaojibot"
-Repository = "https://github.com/zty20040403/gaojibot"
-Issues = "https://github.com/zty20040403/gaojibot/issues"
+Homepage = "https://github.com/airKenneth/gaojibot"
+Repository = "https://github.com/airKenneth/gaojibot"
+Issues = "https://github.com/airKenneth/gaojibot/issues"
 
 [tool.uv]
 package = false

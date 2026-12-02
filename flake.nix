@@ -162,7 +162,7 @@
         passthru = {inherit virtualenv;};
         meta = {
           description = project.project.description;
-          homepage = "https://github.com/zty20040403/gaojibot";
+          homepage = "https://github.com/airKenneth/gaojibot";
           license = lib.licenses.mit;
           mainProgram = "gaoji";
           platforms = supportedSystems;

@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zty20040403/gaojibot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zty20040403/gaojibot/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=0B0D10&amp;color=5FD3B4" alt="CI status"></a>
+  <a href="https://github.com/airKenneth/gaojibot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/airKenneth/gaojibot/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=0B0D10&amp;color=5FD3B4" alt="CI status"></a>
   <img src="https://img.shields.io/badge/Python-3.12%2B-12B7F5?style=flat-square&amp;logo=python&amp;logoColor=F4F4F0&amp;labelColor=0B0D10" alt="Python 3.12+">
   <img src="https://img.shields.io/badge/PostgreSQL-17-12B7F5?style=flat-square&amp;logo=postgresql&amp;logoColor=F4F4F0&amp;labelColor=0B0D10" alt="PostgreSQL 17">
   <img src="https://img.shields.io/badge/Deploy-NixOS-12B7F5?style=flat-square&amp;logo=nixos&amp;logoColor=F4F4F0&amp;labelColor=0B0D10" alt="Deploy with NixOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-FF7A59?style=flat-square&amp;labelColor=0B0D10" alt="MIT License"></a>
-  <a href="https://github.com/zty20040403/gaojibot/stargazers"><img src="https://img.shields.io/github/stars/zty20040403/gaojibot?style=flat-square&amp;logo=github&amp;logoColor=F4F4F0&amp;label=Stars&amp;labelColor=0B0D10&amp;color=FFD166" alt="GitHub stars"></a>
+  <a href="https://github.com/airKenneth/gaojibot/stargazers"><img src="https://img.shields.io/github/stars/airKenneth/gaojibot?style=flat-square&amp;logo=github&amp;logoColor=F4F4F0&amp;label=Stars&amp;labelColor=0B0D10&amp;color=FFD166" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
@@ -70,7 +70,7 @@
 You need Python 3.12+, [uv](https://docs.astral.sh/uv/), PostgreSQL 17 with pgvector, official QQ bot credentials and a model API. Files, browser and video need a Linux host with KVM.
 
 ```sh
-git clone https://github.com/zty20040403/gaojibot.git
+git clone https://github.com/airKenneth/gaojibot.git
 cd gaojibot
 uv sync --locked
 cp .env.example .env          # database, models, QQ credential file paths
@@ -150,15 +150,15 @@ Tests use a separate local database and never production credentials. Read [AGEN
 </details>
 
 <p align="center">
-  <a href="https://star-history.com/#zty20040403/gaojibot&amp;Date">
+  <a href="https://star-history.com/#airKenneth/gaojibot&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zty20040403/gaojibot&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=zty20040403/gaojibot&amp;type=Date" alt="Star history" width="600">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=airKenneth/gaojibot&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=airKenneth/gaojibot&amp;type=Date" alt="Star history" width="600">
     </picture>
   </a>
 </p>
 
 <p align="center">
   If gaoji made your group chat a little smarter, a ⭐ helps others find it.<br>
-  <sub>Built by Kenneth · <a href="LICENSE">MIT License</a> · <a href="https://github.com/zty20040403/gaojibot/issues">Issues &amp; ideas</a></sub>
+  <sub>Built by Kenneth · <a href="LICENSE">MIT License</a> · <a href="https://github.com/airKenneth/gaojibot/issues">Issues &amp; ideas</a></sub>
 </p>
