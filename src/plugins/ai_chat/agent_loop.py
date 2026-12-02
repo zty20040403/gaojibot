@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import inspect
 import json
 import logging
 import re
@@ -33,7 +32,6 @@ from .turn_checkpoint import UNKNOWN_RESULT, durable_messages, safe_content
 from .tool_images import ToolImage
 from .prompt_context import quote_evidence
 from .tool_policy import (
-    ToolApproval,
     ToolCatalog,
     ToolPolicy,
     enabled_tool_definitions,
@@ -69,7 +67,6 @@ class AgentLoopEvent:
     idempotency: str = ""
     side_effects: tuple[str, ...] = ()
     execution_mode: str = ""
-    approval: str = ""
     duration_ms: int = 0
 
 
@@ -142,10 +139,6 @@ class FinalStreamState:
 
 
 LoopEventSink = Callable[[AgentLoopEvent], Awaitable[None]]
-ApprovalChecker = Callable[
-    [ToolPolicy, str, dict[str, Any]],
-    ToolApproval | Awaitable[ToolApproval],
-]
 ToolHandoff = Callable[
     [str, dict[str, Any], str], Awaitable[str | None]
 ]
@@ -164,8 +157,6 @@ _last_completion_profile: ContextVar[ModelProfile | None] = ContextVar(
     "ai_chat_last_completion_profile",
     default=None,
 )
-
-DeepSeekConfigError = LLMConfigError
 
 
 def configure_llm_runtime(
@@ -523,7 +514,6 @@ async def ask_deepseek_with_tools(
     feedback_provider: FeedbackProvider | None = None,
     final_text_sink: FinalTextSink | None = None,
     final_stream_state: FinalStreamState | None = None,
-    approval_checker: ApprovalChecker | None = None,
     handoff_tool: ToolHandoff | None = None,
     compensate_tool: ToolCompensator | None = None,
     transcript_sink: TranscriptSink | None = None,
@@ -554,7 +544,7 @@ async def ask_deepseek_with_tools(
 
     checkpointing = checkpoint_sink is not None or checkpoint_state is not None
     if checkpointing and (not checkpoint_sink or not idempotency_key_prefix):
-        raise DeepSeekConfigError("Checkpointing requires a sink and stable turn key")
+        raise LLMConfigError("Checkpointing requires a sink and stable turn key")
     saved = checkpoint_state
     if saved is not None:
         if not saved.get("resumable"):
@@ -573,7 +563,7 @@ async def ask_deepseek_with_tools(
     if final_feedback is not None and (final_text_sink is not None
             or not tools or not selected_profile.capabilities.tools
             or max_tool_rounds is None or max_tool_rounds < 1):
-        raise DeepSeekConfigError("Host final feedback requires a bounded non-streaming tool loop without entry dispatch")
+        raise LLMConfigError("Host final feedback requires a bounded non-streaming tool loop without entry dispatch")
     if not tools or not selected_profile.capabilities.tools:
         answer = await ask_deepseek(
             user_text,
@@ -788,23 +778,23 @@ async def ask_deepseek_with_tools(
                 getattr(function, "arguments", "")
             )
             arguments = catalog.normalize(name, arguments)
-            policy = catalog.policy(name)
+            policy = catalog.policy(name) if catalog.contains(name) else None
             fingerprint = _tool_call_fingerprint(name, arguments)
             event_fields = _policy_event_fields(
                 policy,
                 call_id=call_id,
                 fingerprint=fingerprint,
-            )
+            ) if policy is not None else {}
             resumed_inflight = phase == "inflight" and index == next_index
             if not resumed_inflight:
                 loop_sequence += 1
                 total_tool_calls += 1
             tool_sequence = loop_sequence
-            is_handoff = policy.execution_mode in {"durable-eligible", "durable-required"} and (
+            is_handoff = policy is not None and policy.execution_mode in {"durable-eligible", "durable-required"} and (
                 policy.execution_mode == "durable-required" or arguments.get("background") is True
             )
             if resumed_inflight and not (
-                (not is_handoff and policy.idempotency in {"pure", "idempotent"})
+                (policy is not None and not is_handoff and policy.idempotency in {"pure", "idempotent"})
                 or name in checkpoint_replay_safe_tools
             ):
                 tool_message = {"role": "tool", "tool_call_id": call_id, "content": UNKNOWN_RESULT}
@@ -849,16 +839,6 @@ async def ask_deepseek_with_tools(
                 stop_reason = validation_error
             else:
                 validation_error = ""
-            approval = ToolApproval(True, source="policy")
-            if not validation_error and policy.approval == "explicit":
-                approval = await _check_tool_approval(
-                    approval_checker,
-                    policy,
-                    name,
-                    arguments,
-                )
-                if not approval.allowed:
-                    validation_error = approval.reason or "危险操作尚未获得用户批准。"
             if validation_error:
                 rejected_result = UNKNOWN_RESULT if resumed_inflight else json.dumps(
                     {"ok": False, "error": validation_error},
@@ -877,7 +857,6 @@ async def ask_deepseek_with_tools(
                         arguments=arguments,
                         result=rejected_result,
                         state="outcome-unknown" if resumed_inflight else "rejected",
-                        approval=approval.source,
                         **event_fields,
                     ),
                 )
@@ -907,7 +886,6 @@ async def ask_deepseek_with_tools(
                     tool_name=name,
                     arguments=arguments,
                     state="started",
-                    approval=approval.source,
                     **event_fields,
                 ),
             )
@@ -965,7 +943,6 @@ async def ask_deepseek_with_tools(
                             arguments=arguments,
                             result=compensation_result,
                             state="compensated",
-                            approval=approval.source,
                             **event_fields,
                         ),
                     )
@@ -983,7 +960,6 @@ async def ask_deepseek_with_tools(
                         result=cancelled_result,
                         state="cancelled",
                         duration_ms=max(int((time.monotonic() - started_at) * 1000), 0),
-                        approval=approval.source,
                         **event_fields,
                     ),
                 )
@@ -1005,7 +981,6 @@ async def ask_deepseek_with_tools(
                             arguments=arguments,
                             result=compensation_result,
                             state="compensated",
-                            approval=approval.source,
                             **event_fields,
                         ),
                     )
@@ -1067,7 +1042,6 @@ async def ask_deepseek_with_tools(
                         or _tool_completion_state(name, tool_result)
                     ),
                     duration_ms=max(int((time.monotonic() - started_at) * 1000), 0),
-                    approval=approval.source,
                     **event_fields,
                 ),
             )
@@ -1606,24 +1580,6 @@ def _is_repeated_tool_call(
         and history[-2] == fingerprint
         and history[-1] != fingerprint
     )
-
-
-async def _check_tool_approval(
-    checker: ApprovalChecker | None,
-    policy: ToolPolicy,
-    name: str,
-    arguments: dict[str, Any],
-) -> ToolApproval:
-    if checker is None:
-        return ToolApproval(
-            False,
-            source="missing-approval-checker",
-            reason="危险操作需要用户明确批准，但当前没有可用的批准校验器。",
-        )
-    decision = checker(policy, name, arguments)
-    if inspect.isawaitable(decision):
-        decision = await decision
-    return decision
 
 
 async def _run_tool_compensation(

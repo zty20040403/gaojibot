@@ -122,7 +122,7 @@ class AgySessionTests(unittest.IsolatedAsyncioTestCase):
                 if tool_round:
                     message.update(content="", tool_calls=[{
                         "id": "TEST_CALL", "type": "function", "extra_content": CALL_SIGNATURE,
-                        "function": {"name": "TEST_TOOL", "arguments": "{}"},
+                        "function": {"name": "history", "arguments": "{}"},
                     }])
                 response = {"id": "TEST_RESPONSE", "object": "chat.completion", "created": 0,
                             "model": payload["model"], "choices": [{"index": 0, "message": message,
@@ -155,7 +155,7 @@ class AgySessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scope_sticks_across_tool_rounds_and_turns_but_not_other_scopes_or_providers(self):
         catalog = ModelCatalog({self.selected.name: self.selected}, default_profile=self.selected.name)
-        tool = {"type": "function", "function": {"name": "TEST_TOOL", "parameters": {"type": "object"}}}
+        tool = {"type": "function", "function": {"name": "history", "parameters": {"type": "object"}}}
         with patch("src.plugins.ai_chat.agent_loop._runtime", return_value=(catalog, self.gateway)):
             for kind in ("group", "private"):
                 with self.subTest(kind=kind):
@@ -165,7 +165,7 @@ class AgySessionTests(unittest.IsolatedAsyncioTestCase):
                     with billing_scope(self.context(endpoint, 1)):
                         await ask_deepseek_with_tools("TEST_FIRST", [tool], execute,
                                                       system_prompt="TEST_SYSTEM", profile=self.selected)
-                    execute.assert_awaited_once_with("TEST_TOOL", {})
+                    execute.assert_awaited_once_with("history", {})
                     with billing_scope(self.context(endpoint, 2)):
                         await ask_deepseek("TEST_SECOND", system_prompt="TEST_SYSTEM", profile=self.selected)
                     other = EndpointKey(self.account, kind, "TEST_OTHER_CONVERSATION")

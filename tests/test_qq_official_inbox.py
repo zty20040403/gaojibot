@@ -195,6 +195,28 @@ class OfficialInboxTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.accept().disposition, 'inbox')
 
+    def test_single_pass_ledger_failure_rolls_back_inbox_aliases_and_checkpoint(self):
+        self.activate_group()
+        ledger = MessageLedger(self.database)
+        self.addCleanup(ledger.close)
+        before = self.snapshot()
+        record = ledger.record_message
+
+        def fail_after_record(*args, **kwargs):
+            record(*args, **kwargs)
+            raise RuntimeError('TEST ledger failure')
+
+        frame = self.frame(message_scene={'ext': {'msg_idx': 'TEST_INDEX'}})
+        with patch.object(ledger, 'record_message', side_effect=fail_after_record), self.assertRaisesRegex(RuntimeError, 'TEST ledger failure'):
+            self.store.accept(frame, token=self.token, session_id=self.session, ledger=ledger)
+        self.assertEqual(self.snapshot(), before)
+        result = self.store.accept(frame, token=self.token, session_id=self.session, ledger=ledger)
+        row = self.query('SELECT canonical_message_id FROM qq_official_inbound_events WHERE inbox_id=?', (result.inbox_id,))[0]
+        self.assertIsNotNone(row['canonical_message_id'])
+        self.assertEqual(self.count('messages'), 1)
+        self.assertEqual(self.count('qq_official_message_indexes'), 1)
+        self.assertEqual(self.store.checkpoint(self.token).seq, frame['s'])
+
     def test_sequence_gap_session_mismatch_and_replay_cannot_advance_or_duplicate(self):
         self.activate_group()
         before = self.snapshot()

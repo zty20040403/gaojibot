@@ -6,7 +6,6 @@ from ..message_ir import render_prompt_text
 from ..platform_types import InboundMessage
 from ..status_line import compute_status_line
 from ..timeline import estimate_tokens, render_line
-from ..turn_journal import tool_effect_labels
 
 
 def tail_budget(profile) -> int:
@@ -117,11 +116,11 @@ def turn_window(
 async def record_loop_event(app, turn_id: int, event) -> None:
     if app.turn_journal is None:
         return
-    labels = event.side_effects or tool_effect_labels(event.tool_name)
+    labels = event.side_effects
     metadata = {key: value for key, value in {
         "call_id": event.call_id, "fingerprint": event.fingerprint, "risk": event.risk,
         "idempotency": event.idempotency, "execution_mode": event.execution_mode,
-        "approval": event.approval, "duration_ms": event.duration_ms,
+        "duration_ms": event.duration_ms,
     }.items() if value not in {"", 0}}
     journal = app.turn_journal
     if event.kind == "model_note":

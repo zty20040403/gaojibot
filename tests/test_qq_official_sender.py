@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+from pathlib import Path
 import threading
 import unittest
 from types import SimpleNamespace
@@ -236,6 +238,60 @@ class OfficialSenderTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
         self.sender = self.make_sender()
         self.assertEqual((await self.sender.send_delivery(delivery)).status,'committed')
         self.assertEqual(len(self.fake.received),1)
+
+    async def test_frozen_qq_plan_parts_and_passive_attempt_survive_reopen(self):
+        rendered = render_plan(MessageBody((TextNode(0, 'TEST first\n\nTEST second'),)),
+                               self.endpoint, paragraphs=True)
+        ref = self.outbox.enqueue(self.token, rendered=rendered, requester=self.actor,
+            logical_key='TEST_OLD_PLAN', source_scope_key=self.endpoint.scope.key,
+            expires_at=self.now + 200, source_native_message_id='TEST_SOURCE')
+        plan = self.query('SELECT * FROM delivery_plans WHERE plan_id=?', (ref.plan_id,))[0]
+        manifest = json.loads(plan['manifest_json'])
+        manifest['rendered'] = json.loads(manifest['rendered'])
+        expected = json.loads((Path(__file__).parent / 'fixtures/qq_official/plan_v1.json').read_text('utf-8'))
+        # Fill the random account's endpoint, then reproduce the v1 hash independently.
+        expected['rendered']['endpoint'] = self.endpoint.key
+        expected['rendered'].pop('plan_hash')
+        encoded = json.dumps(expected['rendered'], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+        expected['rendered']['plan_hash'] = hashlib.sha256(encoded.encode()).hexdigest()
+        self.assertEqual(manifest, expected)
+        identity = ['qq-plan-v1', self.account.key, self.endpoint.key, 'TEST_OLD_PLAN']
+        encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+        self.assertEqual(plan['idempotency_key'], 'qqp1:' + hashlib.sha256(encoded.encode()).hexdigest())
+        parts = self.query('SELECT * FROM deliveries WHERE plan_id=? ORDER BY part_index', (ref.plan_id,))
+        self.assertEqual(tuple(row['delivery_id'] for row in parts), ref.delivery_ids)
+        for index, part in enumerate(parts):
+            encoded = json.dumps([*identity, index], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            self.assertEqual(part['idempotency_key'], 'qqd1:' + hashlib.sha256(encoded.encode()).hexdigest())
+
+        self.query("UPDATE qq_official_endpoints SET proactive_state='denied'")
+        reservation = self.outbox.prepare(self.token, ref.delivery_ids[0], send_mode='passive',
+                                           msg_id='TEST_SOURCE', msg_seq=1)
+        response = await self.rest.send_message('group', 'TEST_GROUP', reservation.payload())
+        receipt = self.outbox.capture_receipt(reservation, response)
+        attempt = self.attempts()[0]
+        self.assertEqual((attempt['send_mode'], attempt['msg_seq'], attempt['state']), ('passive', 1, 'dispatched'))
+        self.assertEqual(json.loads(attempt['wire_payload_json']),
+                         {'msg_type': 2, 'markdown': {'content': 'TEST first'}, 'msg_id': 'TEST_SOURCE', 'msg_seq': 1})
+        await self.sender.stop()
+        self.deliveries.close()
+        self.deliveries = DeliveryStore(self.database, recover_interrupted=False)
+        self.addCleanup(self.deliveries.close)
+        self.outbox = OfficialSendStore(self.deliveries, admission=lambda c, e, a: True, clock=lambda: self.now)
+        self.sender = self.make_sender()
+        await self.sender.recover()
+        for delivery in ref.delivery_ids:
+            self.assertEqual((await self.sender.send_delivery(delivery)).status, 'committed')
+        self.assertEqual([item['payload'] for item in self.fake.received], [
+            {'msg_type': 2, 'markdown': {'content': 'TEST first'}, 'msg_id': 'TEST_SOURCE', 'msg_seq': 1},
+            {'msg_type': 2, 'markdown': {'content': 'TEST second'}, 'msg_id': 'TEST_SOURCE', 'msg_seq': 2},
+        ])
+        self.assertEqual([row['msg_seq'] for row in self.attempts()], [1, 2])
+        self.assertEqual(self.attempts()[0]['attempt_id'], attempt['attempt_id'])
+        self.assertEqual(self.attempts()[0]['wire_payload_json'], attempt['wire_payload_json'])
+        self.assertEqual(self.query('SELECT manifest_json FROM delivery_plans WHERE plan_id=?', (ref.plan_id,))[0]['manifest_json'],
+                         plan['manifest_json'])
+        self.assertIsNotNone(self.query('SELECT applied_at FROM delivery_receipts WHERE receipt_id=?', (receipt,))[0]['applied_at'])
 
     async def test_default_proactive_delivers_after_five_minutes_and_records_reference(self):
         self.now += 400

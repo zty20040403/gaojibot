@@ -9,7 +9,6 @@ from typing import Any, Literal
 
 ToolRisk = Literal["low", "medium", "high", "critical"]
 ToolIdempotency = Literal["pure", "idempotent", "keyed", "non-idempotent"]
-ToolApprovalMode = Literal["never", "explicit"]
 ToolExecutionMode = Literal["inline", "durable-eligible", "durable-required"]
 ToolCompensation = Literal[
     "none",
@@ -26,7 +25,6 @@ class ToolPolicy:
     idempotency: ToolIdempotency = "non-idempotent"
     side_effects: tuple[str, ...] = ("unspecified",)
     timeout_seconds: float = 30.0
-    approval: ToolApprovalMode = "never"
     execution_mode: ToolExecutionMode = "inline"
     compensation: ToolCompensation = "none"
     max_identical_calls: int = 2
@@ -37,29 +35,19 @@ class ToolPolicy:
             "idempotency": self.idempotency,
             "side_effects": list(self.side_effects),
             "timeout_seconds": self.timeout_seconds,
-            "approval": self.approval,
             "execution_mode": self.execution_mode,
             "compensation": self.compensation,
             "max_identical_calls": self.max_identical_calls,
         }
 
 
-@dataclass(frozen=True)
-class ToolApproval:
-    allowed: bool
-    source: str = ""
-    reason: str = ""
-
-
 _READ_TOOLS = {
-    "read_agent_result",
-    "read_task_evidence",
-    "read_task_evidence_batch",
+    "history",
+    "schedule_list",
     "web_search",
     "web_fetch",
     "read_attachment",
     "view_image",
-    "find_images",
     "find_stickers",
     "transcribe_voice",
     "sandbox_list",
@@ -221,7 +209,7 @@ def _policy_registry() -> dict[str, ToolPolicy]:
     )
     policies["sandbox_destroy"] = ToolPolicy(
         risk="high", idempotency="non-idempotent",
-        side_effects=("write:sandbox", "destructive"), approval="never",
+        side_effects=("write:sandbox", "destructive"),
         timeout_seconds=90.0, max_identical_calls=1,
     )
     policies['agent'] = ToolPolicy(idempotency='keyed', side_effects=('spawn:agent',))
@@ -240,20 +228,35 @@ def _policy_registry() -> dict[str, ToolPolicy]:
         idempotency="idempotent",
         side_effects=("write:job", "destructive"),
         timeout_seconds=20.0,
-        approval="never",
         max_identical_calls=1,
+    )
+    policies["schedule_set"] = ToolPolicy(
+        risk="medium",
+        idempotency="non-idempotent",
+        side_effects=("write:schedule",),
+        timeout_seconds=30.0,
+        max_identical_calls=1,
+    )
+    policies["schedule_cancel"] = ToolPolicy(
+        risk="medium",
+        idempotency="idempotent",
+        side_effects=("write:schedule",),
+        timeout_seconds=30.0,
+        max_identical_calls=2,
     )
     return policies
 
 
 TOOL_POLICIES = _policy_registry()
-DEFAULT_TOOL_POLICY = ToolPolicy()
 _TOOL_OVERRIDE_LOCK = threading.RLock()
 _TOOL_ENABLED_OVERRIDES: dict[str, bool] = {}
 
 
 def policy_for_tool(name: str) -> ToolPolicy:
-    return TOOL_POLICIES.get(name, DEFAULT_TOOL_POLICY)
+    try:
+        return TOOL_POLICIES[name]
+    except KeyError:
+        raise ValueError(f"Tool has no policy: {name}") from None
 
 
 def configure_tool_overrides(overrides: dict[str, bool]) -> None:
@@ -302,48 +305,6 @@ def admin_tool_manifest() -> list[dict[str, Any]]:
         }
         for name, policy in sorted(TOOL_POLICIES.items())
     ]
-
-
-_EXPLICIT_APPROVAL_TERMS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "job_cancel": (("取消", "停止", "终止", "cancel"), ("任务", "job", "后台")),
-}
-
-
-def approval_from_user_text(
-    user_text: str,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> ToolApproval:
-    policy = policy_for_tool(tool_name)
-    if policy.approval == "never":
-        return ToolApproval(True, source="policy", reason="无需额外批准。")
-    normalized = " ".join(str(user_text).casefold().split())
-    action_terms, target_terms = _EXPLICIT_APPROVAL_TERMS.get(
-        tool_name,
-        (("确认", "批准", "同意", "approve"), (tool_name.casefold(),)),
-    )
-    argument_targets = tuple(
-        str(value).casefold()
-        for value in arguments.values()
-        if isinstance(value, (str, int)) and str(value).strip()
-    )
-    target_is_explicit = any(term in normalized for term in target_terms) or any(
-        target in normalized for target in argument_targets
-    )
-    if any(term in normalized for term in action_terms) and target_is_explicit:
-        return ToolApproval(
-            True,
-            source="current-user-message",
-            reason="当前用户消息明确要求执行该危险操作。",
-        )
-    return ToolApproval(
-        False,
-        source="current-user-message",
-        reason=(
-            f"{tool_name} 属于高风险操作。请在当前消息中明确写出要执行的动作和对象，"
-            "宿主确认是用户本人提出后才会执行。"
-        ),
-    )
 
 
 @dataclass(frozen=True)

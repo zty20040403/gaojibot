@@ -30,11 +30,11 @@ from src.plugins.ai_chat.model_catalog import ModelCapabilities, ModelCatalog, M
 
 agent = importlib.import_module("src.plugins.ai_chat.agent_loop")
 TOOL = {"type": "function", "function": {
-    "name": "get_current_time", "description": "TEST read time",
+    "name": "history", "description": "TEST read history",
     "parameters": {"type": "object", "properties": {}},
 }}
 CALL = {"type": "function_call", "id": "TEST_ITEM", "call_id": "TEST_CALL",
-        "name": "get_current_time", "arguments": "{}", "status": "completed"}
+        "name": "history", "arguments": "{}", "status": "completed"}
 
 
 def profile(**changes):
@@ -117,7 +117,7 @@ class ResponsesConversionTests(unittest.TestCase):
         self.assertEqual(choice.message.content, "")
         call = choice.message.tool_calls[0]
         self.assertEqual((call.id, call.type, call.function.name, call.function.arguments),
-                         ("TEST_CALL", "function", "get_current_time", "{}"))
+                         ("TEST_CALL", "function", "history", "{}"))
         request = _responses_request(profile(), {"messages": [
             agent._assistant_tool_message(choice.message),
             {"role": "tool", "tool_call_id": call.id, "content": "TEST_TIME"},
@@ -129,7 +129,7 @@ class ResponsesConversionTests(unittest.TestCase):
 
     def test_tools_choices_reasoning_json_and_limits(self):
         selected = profile(reasoning_effort="high", thinking="enabled", max_output_tokens=256)
-        for choice in ("auto", "none", "required", {"type": "function", "function": {"name": "get_current_time"}}):
+        for choice in ("auto", "none", "required", {"type": "function", "function": {"name": "history"}}):
             with self.subTest(choice=choice):
                 request = _responses_request(selected, _request_for_profile(selected, {
                     "messages": [], "tools": [TOOL], "tool_choice": choice,
@@ -140,7 +140,7 @@ class ResponsesConversionTests(unittest.TestCase):
                     "model": "TEST_MODEL", "input": [], "store": False,
                     "max_output_tokens": 128, "reasoning": {"effort": "high"},
                     "tools": [{"type": "function", **TOOL["function"], "strict": False}],
-                    "tool_choice": {"type": "function", "name": "get_current_time"} if isinstance(choice, dict) else choice,
+                    "tool_choice": {"type": "function", "name": "history"} if isinstance(choice, dict) else choice,
                     "text": {"format": {"type": "json_object"}},
                 })
         schema = {"name": "TEST_SCHEMA", "schema": {"type": "object"}, "strict": True}
@@ -272,7 +272,7 @@ class ResponsesProviderTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(answer, "TEST answer")
         sink.assert_not_awaited()
-        execute.assert_awaited_once_with("get_current_time", {})
+        execute.assert_awaited_once_with("history", {})
         self.assertEqual(len(requests), 2)
         for path, headers, body in requests:
             self.assertEqual(path, "/v1/responses")

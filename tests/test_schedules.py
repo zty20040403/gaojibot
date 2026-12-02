@@ -1,16 +1,23 @@
+from dataclasses import replace
 from datetime import datetime
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
 from src.plugins.ai_chat.adapters.qq_official.send_types import SendReservation
+from src.plugins.ai_chat.config import settings
 from src.plugins.ai_chat.delivery import DeliveryStore
+from src.plugins.ai_chat.model_catalog import ModelCatalog
+from src.plugins.ai_chat.model_preferences import ModelPreferenceStore
 from src.plugins.ai_chat.quota import UsageStore
 from src.plugins.ai_chat.schedules import Schedules, next_time, ZONE
 from tests.qq_official_turn_fixture import ExecutionFixture
+from tests.test_qq_official_turn_endtoend import model_response
 
 
 class ScheduleTests(unittest.TestCase):
@@ -110,6 +117,7 @@ class ScheduledTurnTests(unittest.IsolatedAsyncioTestCase):
 
         async def fake_wake(endpoint, text, *, unit=''):
             woken_calls.append((endpoint, text, unit))
+            await wake(endpoint, text, unit=unit)
 
         app = SimpleNamespace(
             logger=logging.getLogger(__name__),
@@ -123,7 +131,15 @@ class ScheduledTurnTests(unittest.IsolatedAsyncioTestCase):
                 background_gateway_port=0,
             ),
         )
+        app.settings = replace(settings, search_enabled=False, system_prompt='', style_examples='')
+        app.model_catalog = ModelCatalog.from_json(
+            '{"default":"TEST_MODEL","profiles":{"TEST_MODEL":{"provider":"openai",'
+            '"model":"TEST_MODEL","api_key_required":false}}}', default_profile='TEST_MODEL', environ={})
+        app.model_preferences = ModelPreferenceStore(None)
+        app.message_ledger, app.conversations = f.ledger, None
+        app.skill_registry = SimpleNamespace(get=lambda _: None)
         service = OfficialBackgroundAgents(runtime, f.token, app)
+        wake = service.container_wake
         service.container_wake = fake_wake
         store = Schedules(f.tx, clock=lambda: f.now)
         source = dict(
@@ -145,7 +161,17 @@ class ScheduledTurnTests(unittest.IsolatedAsyncioTestCase):
         due = daily['next_at']
         f.now = due
         service.schedules.next_scan = 0
-        await service.schedules.tick()
+        requests = []
+        async def completion(**kwargs):
+            requests.append(kwargs)
+            return model_response('TEST scheduled answer', [], kwargs)
+
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', new=completion):
+            await service.schedules.tick()
+        self.assertEqual(len(requests), 1)
+        expected = (Path(__file__).parent / 'fixtures/qq_official/system_prompt.txt').read_text('utf-8')
+        self.assertEqual([m for m in requests[0]['messages'] if m['role'] == 'system'],
+                         [{'role': 'system', 'content': expected}])
         self.assertEqual(len(woken_calls), 1)
         self.assertEqual(woken_calls[0][0], f.endpoint)
         self.assertIn('用 history 总结昨晚群聊发群日报', woken_calls[0][1])

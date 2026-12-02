@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import AsyncMock
 
 
 
 from src.plugins.ai_chat.tool_policy import (
     ToolCatalog,
+    admin_tool_manifest,
+    policy_for_tool,
     configure_tool_overrides,
     enabled_tool_definitions,
     set_tool_enabled,
+    tool_enabled,
 )
+from src.plugins.ai_chat.tools import _base_registry
+from src.plugins.ai_chat.tools.registry import FunctionTool, ToolRegistry
+from tests.tool_loop_fixture import tool
 
 
 class ToolPolicyTests(unittest.TestCase):
@@ -82,13 +89,32 @@ class ToolPolicyTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("格式", result.message)
 
-    def test_model_can_request_owned_sandbox_destruction_without_approval(self) -> None:
-        from src.plugins.ai_chat.ai_tools import SANDBOX_TOOLS
-        from src.plugins.ai_chat.tool_policy import policy_for_tool
+    def test_history_and_schedules_have_admin_policies_and_can_be_disabled(self) -> None:
+        manifest = {item["name"]: item for item in admin_tool_manifest()}
+        for name in ("history", "schedule_list", "schedule_set", "schedule_cancel"):
+            with self.subTest(name=name):
+                self.assertIn(name, manifest)
+                self.assertNotIn("approval", manifest[name])
+                set_tool_enabled(name, False)
+                self.assertFalse(tool_enabled(name))
+                self.assertEqual(enabled_tool_definitions([tool(name)]), [])
+                set_tool_enabled(name, True)
+                self.assertTrue(tool_enabled(name))
+        self.assertEqual(policy_for_tool("history"), policy_for_tool("web_fetch"))
+        self.assertEqual(policy_for_tool("schedule_list"), policy_for_tool("web_fetch"))
+        self.assertEqual(policy_for_tool("schedule_set").idempotency, "non-idempotent")
+        self.assertEqual(policy_for_tool("schedule_cancel").idempotency, "idempotent")
 
-        names = {item["function"]["name"] for item in SANDBOX_TOOLS}
-        self.assertIn("sandbox_destroy", names)
-        self.assertEqual(policy_for_tool("sandbox_destroy").approval, "never")
+    def test_registry_rejects_tool_without_policy_at_construction(self) -> None:
+        handler = FunctionTool(tool("TEST_MISSING_POLICY"), lambda _: True, AsyncMock())
+        with self.assertRaisesRegex(ValueError, "TEST_MISSING_POLICY"):
+            ToolRegistry([handler])
+
+    def test_registered_tools_including_qq_media_have_policies(self) -> None:
+        from src.plugins.ai_chat.adapters.qq_official.media_tools import NAMES
+        for name in {*NAMES, *(handler.definition["function"]["name"] for handler in _base_registry().handlers)}:
+            with self.subTest(name=name):
+                self.assertIsNotNone(policy_for_tool(name))
 
     def test_disabled_tool_is_removed_from_model_catalog(self) -> None:
         definitions = [

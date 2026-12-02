@@ -10,6 +10,7 @@ from src.plugins.ai_chat.agent_loop import ask_deepseek_with_tools
 from src.plugins.ai_chat.adapters.qq_official.progress import ProgressEmitter
 from src.plugins.ai_chat.tool_invocation import active_tool_step
 from src.plugins.ai_chat.model_catalog import ModelProfile
+from src.plugins.ai_chat.tool_policy import TOOL_POLICIES, ToolPolicy
 from tests.tool_loop_fixture import batch, final, tool
 
 
@@ -29,6 +30,13 @@ class Store:
 
 
 class CheckpointTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        policies = patch.dict(TOOL_POLICIES, {
+            name: ToolPolicy() for name in ('one', 'two', 'other', 'lookup', *(f'tool-{i}' for i in range(18)))
+        })
+        policies.start()
+        self.addCleanup(policies.stop)
+
     async def interrupted(self, args, response, error=Stop):
         with patch('src.plugins.ai_chat.agent_loop._create_completion', new=AsyncMock(return_value=response)):
             with self.assertRaises(error):
@@ -64,6 +72,20 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
         with patch('src.plugins.ai_chat.agent_loop._create_completion', new=AsyncMock()) as model:
             self.assertEqual(await ask_deepseek_with_tools(**args, checkpoint_state=store.state), 'done')
             model.assert_not_awaited()
+
+    async def test_inflight_history_and_schedule_reads_are_replayed(self):
+        for name in ('history', 'schedule_list'):
+            with self.subTest(name=name):
+                store = Store(lambda state: state['phase'] == 'inflight')
+                execute = AsyncMock(return_value='{"ok":true}')
+                args = dict(user_text='TEST_QUERY', system_prompt='TEST', tools=[tool(name)],
+                            execute_tool=execute, checkpoint_sink=store.save, idempotency_key_prefix='TEST_TURN')
+                await self.interrupted(args, batch(name))
+                execute.assert_not_awaited()
+                store.stop = None
+                with patch('src.plugins.ai_chat.agent_loop._create_completion', new=AsyncMock(return_value=final())):
+                    self.assertEqual(await ask_deepseek_with_tools(**args, checkpoint_state=store.state), 'done')
+                execute.assert_awaited_once_with(name, {})
 
     async def test_unknown_side_effect_stops_remaining_calls_and_model_has_no_tools(self):
         store = Store()

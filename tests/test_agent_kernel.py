@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -12,7 +13,7 @@ from src.plugins.ai_chat.agent_loop import ask_deepseek_with_tools
 from src.plugins.ai_chat.tool_policy import (
     TOOL_POLICIES,
     ToolPolicy,
-    approval_from_user_text,
+    policy_for_tool,
 )
 
 
@@ -59,37 +60,57 @@ def _final(text: str = "完成。"):
 
 
 class AgentKernelTests(unittest.IsolatedAsyncioTestCase):
-    async def test_explicit_approval_policy_rejects_unapproved_tool(self) -> None:
-        execute = AsyncMock(return_value='{"ok":true}')
+    async def test_history_timeout_returns_read_error_and_continues_turn(self) -> None:
         events = []
 
+        async def blocked(*_):
+            await asyncio.Event().wait()
+
+        execute = AsyncMock(side_effect=blocked)
         async def sink(event):
             events.append(event)
 
-        with patch.dict(TOOL_POLICIES, {"browser_clear": ToolPolicy(risk="critical", approval="explicit")}), patch(
+        with patch.dict(TOOL_POLICIES, {"history": replace(policy_for_tool("history"), timeout_seconds=0.01)}), patch(
             "src.plugins.ai_chat.agent_loop._create_completion",
-            new=AsyncMock(
-                side_effect=[
-                    _tool_response("browser_clear", {}, "call-clear"),
-                    _final("需要你明确确认。"),
-                ]
-            ),
-        ):
+            new=AsyncMock(side_effect=[_tool_response("history", {}, "TEST_CALL"), _final()]),
+        ) as model:
             answer = await ask_deepseek_with_tools(
-                "帮我看看网页",
-                [_tool("browser_clear")],
-                execute,
-                system_prompt="TEST",
-                approval_checker=lambda _policy, name, arguments: (
-                    approval_from_user_text("帮我看看网页", name, arguments)
-                ),
-                event_sink=sink,
+                "TEST_QUERY", [_tool("history")], execute, system_prompt="TEST", event_sink=sink,
             )
 
-        self.assertEqual(answer, "需要你明确确认。")
+        self.assertEqual(answer, "完成。")
+        execute.assert_awaited_once_with("history", {})
+        self.assertEqual(events[-1].state, "timed-out")
+        self.assertIn("读取超时", model.await_args.kwargs["messages"][-1]["content"])
+        self.assertIn("tools", model.await_args.kwargs)
+
+    async def test_identical_reads_and_cancellations_replay_but_schedule_set_does_not(self) -> None:
+        for name, count in (("history", 2), ("schedule_list", 2), ("schedule_cancel", 2), ("schedule_set", 1)):
+            with self.subTest(name=name):
+                execute = AsyncMock(return_value='{"ok":true}')
+                with patch("src.plugins.ai_chat.agent_loop._create_completion", new=AsyncMock(side_effect=[
+                    _tool_response(name, {}, "TEST_FIRST"),
+                    _tool_response(name, {}, "TEST_SECOND"), _final(),
+                ])):
+                    answer = await ask_deepseek_with_tools("TEST_QUERY", [_tool(name)], execute, system_prompt="TEST")
+                self.assertEqual(answer, "完成。")
+                self.assertEqual(execute.await_count, count)
+
+    async def test_unknown_model_tool_is_rejected_without_a_default_policy(self) -> None:
+        execute = AsyncMock()
+        events = []
+        async def sink(event):
+            events.append(event)
+        with patch("src.plugins.ai_chat.agent_loop._create_completion", new=AsyncMock(side_effect=[
+            _tool_response("TEST_UNKNOWN_TOOL", {}, "TEST_CALL"), _final(),
+        ])):
+            answer = await ask_deepseek_with_tools(
+                "TEST_QUERY", [_tool("history")], execute, system_prompt="TEST", event_sink=sink,
+            )
+        self.assertEqual(answer, "完成。")
         execute.assert_not_awaited()
-        self.assertEqual(events[0].state, "rejected")
-        self.assertEqual(events[0].risk, "critical")
+        self.assertEqual(events[0].kind, "tool_rejected")
+        self.assertIn("未向本轮开放", events[0].result)
 
     async def test_duplicate_non_idempotent_call_is_stopped(self) -> None:
         execute = AsyncMock(return_value='{"ok":true}')

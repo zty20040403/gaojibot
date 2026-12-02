@@ -1,0 +1,41 @@
+{
+  "v": 1,
+  "control": null,
+  "source_native_message_id": "TEST_SOURCE",
+  "rendered": {
+    "endpoint": "TEST_ENDPOINT",
+    "math_mode": "preserve",
+    "max_bytes": null,
+    "max_chars": 2000,
+    "max_parts": 4,
+    "parts": [
+      {
+        "canonical_text": "TEST first",
+        "index": 0,
+        "markdown_content": "TEST first",
+        "markdown_hash": "a26389bb44c2fe9b9fc6bce495adb2e4c5f85c89088562c6ca4ad8bcc9cb1a54",
+        "mention_actors": [],
+        "part_hash": "3793ea58147d81b6eb819403712521e3644083642e2c382a97b8c5f5913a0897",
+        "text_content": "TEST first",
+        "text_hash": "8b4f60a81c6b287071f33d1b87a28e6b4e8cfcbde6a015431be536047781bbe0"
+      },
+      {
+        "canonical_text": "TEST second",
+        "index": 1,
+        "markdown_content": "TEST second",
+        "markdown_hash": "fb60eb5ef58babb6b86bd37c980a5a41ccf40b9a3b5b6f48f41a8d5ede3b08bd",
+        "mention_actors": [],
+        "part_hash": "5368e3f9d0e34d4ef8af575918e16acad8ddd445a025fa8c37bc380c3c78d7e6",
+        "text_content": "TEST second",
+        "text_hash": "f68de751e818deeb795e40cb54e86b530e4637ac810b1899815d12d335afed0e"
+      }
+    ],
+    "plan_hash": "TEST_ENDPOINT_DEPENDENT_HASH",
+    "primary_format": "markdown",
+    "reason": "",
+    "source_hash": "060b26a36d859358fb292f9039a699b135c30deba279fc766809729ed152e064",
+    "status": "ready",
+    "version": "qq-render-v1",
+    "warnings": []
+  }
+}

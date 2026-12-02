@@ -100,13 +100,13 @@ class ReasoningRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace.model_routing[-1]["actual_profile"], "")
 
     async def test_completed_tools_are_not_executed_again(self):
-        call = SimpleNamespace(id="read-1", type="function", function=SimpleNamespace(name="get_current_time", arguments="{}"))
+        call = SimpleNamespace(id="read-1", type="function", function=SimpleNamespace(name="history", arguments="{}"))
         provider, runtime = self.runtime([
             completion(reasoning="", finish="tool_calls", calls=[call]),
             completion(), completion("done", reasoning="", finish="stop"),
         ])
         execute = AsyncMock(return_value="2026-09-03")
-        tools = [{"type":"function", "function":{"name":"get_current_time", "description":"Read time", "parameters":{"type":"object", "properties":{}}}}]
+        tools = [{"type":"function", "function":{"name":"history", "description":"TEST read history", "parameters":{"type":"object", "properties":{}}}}]
         with runtime:
             answer = await agent.ask_deepseek_with_tools("time", tools, execute, system_prompt="TEST", profile=self.qwen)
         self.assertEqual(answer, "done")

@@ -11,7 +11,8 @@ from src.bot_storage import DatabaseError
 from . import ChatFailure
 from .turn_context import record_loop_event, speaker, turn_window
 from ..execution_control import assert_job_owned
-from ..agent_loop import AgentTrace, DeepSeekConfigError, ask_deepseek_with_tools, ready_stream_prefix, request_sink
+from ..agent_loop import AgentTrace, ask_deepseek_with_tools, ready_stream_prefix, request_sink
+from ..llm_gateway import LLMConfigError
 from ..ai_tools import WEB_SEARCH_TOOL_NAME, force_tool
 from ..conversation_keys import conversation_key
 from ..model_budget import ModelBudgetExceeded
@@ -20,7 +21,7 @@ from ..observability import telemetry
 from ..platform_types import InboundMessage, TurnPlatform
 from ..prompt import system_prompt
 from ..prompt_context import quote_evidence
-from ..tool_policy import ToolCatalog, approval_from_user_text, policy_for_tool
+from ..tool_policy import ToolCatalog, policy_for_tool
 from ..tools import neutral_registry_for
 from ..tools.background import task_context as background_task_context
 from ..tools.sources import evidence_term, evidence_url, search_key
@@ -344,7 +345,6 @@ class PlatformChatService:
                     final_text_sink=(_citation_safe_stream(final_stream_sink, turn)
                                      if final_stream_sink is not None else None),
                     final_stream_state=final_stream_state,
-                    approval_checker=lambda _policy, name, arguments: approval_from_user_text(user_text, name, arguments),
                 )
                 if _is_silence(answer) and not turn.delivered and _must_reply(inbound, user_text):
                     # Someone asked gaoji directly: one short tool-free retry, then a plain fallback.
@@ -358,7 +358,7 @@ class PlatformChatService:
                         answer = _MUST_REPLY_FALLBACK
             except (ModelBudgetExceeded, JobDeferred, ChatFailure):
                 raise
-            except DeepSeekConfigError as exc:
+            except LLMConfigError as exc:
                 raise ChatFailure(f"模型配置 {selected_profile.name} 不可用，请检查 API Key 和模型配置。", code="model_config") from exc
             except DatabaseError as exc:
                 raise ChatFailure("我读取聊天上下文时遇到数据库问题，等会儿再试。", code="database") from exc

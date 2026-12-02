@@ -1061,12 +1061,6 @@ class TurnJournal:
             occurred_at=int(row["occurred_at"]),
         )
 
-def tool_effect_labels(tool_name: str) -> tuple[str, ...]:
-    from .tool_policy import policy_for_tool
-
-    return policy_for_tool(tool_name).side_effects
-
-
 def _safe_json(value: Any, max_chars: int) -> str:
     sanitized = _sanitize_value(value)
     encoded = json.dumps(

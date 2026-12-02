@@ -107,6 +107,7 @@ class ToolRegistry:
                 raise ValueError(f"Duplicate or empty tool registration: {name!r}")
             if not callable(getattr(handler, "run", None)):
                 raise TypeError(f"Tool has no handler: {name}")
+            policy_for_tool(name)
             self._handlers[name] = handler
         if catalog is not None:
             order = [item["function"]["name"] for item in catalog]

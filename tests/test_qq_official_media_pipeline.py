@@ -150,6 +150,52 @@ class MediaPipelineTests(turn_fixture.OfficialTurnFixture, unittest.IsolatedAsyn
         return complete
 
 
+    async def test_group_and_private_model_prompt_and_tool_catalogs(self):
+        requests = []
+
+        async def completion(**kwargs):
+            requests.append(kwargs)
+            return turn_fixture.model_response('TEST contract answer', [], kwargs)
+
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', new=completion):
+            async with platform() as fake:
+                runtime = await self.start(fake, flags=dict(ocr=True, asr=True, documents=True, forwards=True))
+                self.app.official_runtime = runtime
+                self.app.settings = replace(self.app.settings, system_prompt='', style_examples='',
+                    search_enabled=True, search_auto_enabled=True, voice_app_id='TEST_VOICE_APP',
+                    voice_access_key='TEST_VOICE_KEY', admin_origin='https://console.example.invalid')
+                await self.emit(fake, 'TEST_PRIVATE_CONTRACT', content='TEST private question')
+                await self.complete('TEST_PRIVATE_CONTRACT')
+                await turn_fixture.OfficialTurnFixture.emit(self, fake, native='TEST_GROUP_SETUP',
+                    content='TEST setup', group=True)
+                await self.wait_db("SELECT inbox_id FROM qq_official_inbound_events WHERE native_message_id='TEST_GROUP_SETUP'")
+                endpoint = EndpointKey(runtime.loaded.account, 'group', 'TEST_GROUP')
+                with runtime.store.transaction() as cursor:
+                    cursor.execute("UPDATE qq_official_endpoints SET binding_state='active' WHERE endpoint_key=?", (endpoint.key,))
+                await turn_fixture.OfficialTurnFixture.emit(self, fake, native='TEST_GROUP_CONTRACT',
+                    content='TEST group question', group=True)
+                await self.complete('TEST_GROUP_CONTRACT')
+                await runtime.stop()
+
+        self.assertEqual(len(requests), 2)
+        expected = (Path(__file__).parent / 'fixtures/qq_official/system_prompt.txt').read_text('utf-8')
+        # Media reads, web and voice-call links enabled; no sandbox or sticker library.
+        common = {'history', 'recall_message', 'use_skill', 'inspect_source', 'say',
+            'memory_append', 'memory_write', 'web_search', 'web_fetch',
+            'agent', 'agent_status', 'agent_steer', 'agent_cancel',
+            'schedule_set', 'schedule_list', 'schedule_cancel', 'view_image',
+            'transcribe_voice', 'view_forward', 'send_forward_summary', 'read_attachment'}
+        for request, private in zip(requests, (True, False)):
+            with self.subTest(private=private):
+                self.assertEqual([m for m in request['messages'] if m['role'] == 'system'],
+                                 [{'role': 'system', 'content': expected}])
+                names = {tool['function']['name'] for tool in request['tools']}
+                self.assertEqual(names, common | ({'voice_call'} if private else set()))
+                if private:
+                    self.assertIn('（主人）：TEST private question', request['messages'][-1]['content'])
+                else:
+                    self.assertNotIn('（主人）', request['messages'][-1]['content'])
+
     async def test_real_ocr_document_tools_charge_usage_and_original_model_gateway(self):
         complete=self.completion([('view_image',{}),('read_attachment',{})])
         with patch('src.plugins.ai_chat.agent_loop._create_completion',new=complete):

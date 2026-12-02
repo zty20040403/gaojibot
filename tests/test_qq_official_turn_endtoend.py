@@ -259,6 +259,7 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
     async def test_proactive_debounces_and_limits_conversation_to_eight_per_hour(self):
         from src.plugins.ai_chat.adapters.qq_official.native_background_factory import background_factory, ProactiveConfiguration
         app=self.application()
+        app.settings = replace(app.settings, system_prompt='', style_examples='')
         main_calls = []
         async def main_completion(**kwargs):
             main_calls.append(kwargs)
@@ -304,6 +305,10 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
                 self.assertEqual(model.call_count,9)
                 self.assertEqual(len(self.query("SELECT inbox_id FROM qq_official_proactive_observations WHERE state='queued' AND decision_reason='可以提供具体帮助'")),8)
                 self.assertGreaterEqual(len(main_calls), 1)
+                expected = (Path(__file__).parent / 'fixtures/qq_official/system_prompt.txt').read_text('utf-8')
+                for request in main_calls:
+                    self.assertEqual([m for m in request['messages'] if m['role'] == 'system'],
+                                     [{'role': 'system', 'content': expected}])
                 self.assertIn('[判定：在讨论算法问题]', json.dumps(main_calls[0]['messages'], ensure_ascii=False))
                 await runtime.stop()
 
