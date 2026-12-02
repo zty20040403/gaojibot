@@ -6,8 +6,8 @@ import subprocess
 from ...message_ir import MediaNode
 from ...tool_images import ToolImage
 from ...vision_worker import VisionWorker
-from .media_refs import MediaDenied, MediaRef
-from .vision_adapter import guarded_wait
+from ...media.types import MediaDenied, MediaRef
+from ...execution_control import guarded_wait
 
 
 async def read_image(session, source):

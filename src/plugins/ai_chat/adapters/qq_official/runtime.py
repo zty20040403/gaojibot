@@ -26,7 +26,7 @@ from .authority import OwnerAuthority
 from .binding import BindingReducer
 from .config import OfficialConfig
 from .inbox import OfficialInboxStore
-from .keys import account_job_kind
+from ...conversation_keys import account_job_kind
 from .lease import (
     DedicatedAccountLease, LeaseLost, LeaseRetryable, LeaseUnavailable,
     assert_epoch, transient_database_error,
@@ -314,7 +314,7 @@ class OfficialRuntime:
 
     async def _serve(self, lease, token, checkpoint):
         session_id = checkpoint.session_id if checkpoint is not None else None
-        from .live_conversations import ConversationTasks
+        from ...execution_control import ConversationTasks
         work = self.conversation_tasks = ConversationTasks()
         active_turns = set()
         active_by_endpoint = self.active_conversation_turns = {}

@@ -23,11 +23,11 @@ from ...tools.sources import HANDLERS as SOURCE_HANDLERS
 from ...tools.state import ToolContext, TurnState
 from .file_upload import FileUploadError
 from .identity_store import snapshot
-from .image_formats import ImageFormatError, artifact_filename, detect_image
+from ...media.image_formats import ImageFormatError, artifact_filename, detect_image
 from .lease import assert_epoch
 from .plans import enqueue_plan
 from .renderer import render_plan
-from .send_types import OutboxInvariantError, digest, stable_json
+from ...delivery_types import OutboxInvariantError, digest, stable_json
 from .vm_api import VMDenied
 
 READ_TIMEOUT = 60
@@ -176,7 +176,7 @@ class VMReads:
             while (await request.receive())["type"] != "http.disconnect":
                 pass
 
-        from .billing import scoped
+        from ...model_billing import scoped
 
         with scoped(self.app, request.state.channel.identity.endpoint, "semantic_index", current=request.state.channel.current):
             work = asyncio.create_task(handler.implementation(turn, arguments))

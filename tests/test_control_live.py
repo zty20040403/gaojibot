@@ -5,7 +5,7 @@ import unittest
 
 from tests import test_qq_official_turn_endtoend as base
 from tests.test_qq_official_runtime_sender import verified_ready_platform
-from src.plugins.ai_chat.adapters.qq_official.live_conversations import ConversationTasks
+from src.plugins.ai_chat.execution_control import ConversationTasks
 
 
 class LiveControlTests(base.OfficialTurnFixture, unittest.IsolatedAsyncioTestCase):

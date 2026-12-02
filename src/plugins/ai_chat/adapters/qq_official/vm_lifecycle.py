@@ -8,7 +8,7 @@ from ...platform_types import EndpointKey
 from .browser_runtime import BrowserRuntime
 from .lease import assert_epoch
 from .vm_api import VMAPIAuthority, VMWriteAdmission
-from .vm_credentials import VMCredentials
+from ...application.vm_credentials import VMCredentials
 from .vm_http import VMHTTP
 from .vm_sessions import VMSessions
 

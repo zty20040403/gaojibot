@@ -16,7 +16,7 @@ from unittest.mock import patch
 from aiohttp import web
 import httpx2
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration
-from src.plugins.ai_chat.adapters.qq_official.content_reader import PinnedContentReader, PinnedMediaTransport
+from src.plugins.ai_chat.media.content_reader import PinnedContentReader, PinnedMediaTransport
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaSession
 from src.plugins.ai_chat.adapters.qq_official.native_background_factory import ProactiveConfiguration, background_factory
 from src.plugins.ai_chat.conversation_config import change

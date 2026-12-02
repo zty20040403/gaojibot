@@ -10,13 +10,15 @@ import stat
 
 from src.plugins.ai_chat.message_ir import CardNode, ForwardNode, MediaNode, TextNode
 from src.plugins.ai_chat.model_budget import ModelCallBudget, active_model_budget, model_budget_scope
-from .content_reader import PinnedContentReader, read_text_document
+from ...media.content_reader import PinnedContentReader, read_text_document
 from .forward_render import forward_text, render_forward
-from .image_formats import detect_image, IMAGE_MIMES, ImageFormatError, MAX_IMAGE_BYTES
-from .local_asr import LocalASR, LocalASRConfig
-from .media_refs import LedgerMediaResolver, MediaRef, MediaDenied, transcribe, text_link
+from ...media.image_formats import detect_image, ImageFormatError
+from .image_formats import IMAGE_MIMES, MAX_IMAGE_BYTES
+from ...media.local_asr import LocalASR, LocalASRConfig
+from ...media.types import MediaRef, MediaDenied, text_link
+from .media_refs import LedgerMediaResolver, transcribe
 from .media_budget import OCRUsage
-from .vision_adapter import VisionAdapter
+from ...media.vision_adapter import VisionAdapter
 
 
 @dataclass(frozen=True)
@@ -218,7 +220,7 @@ class MediaSession:
             raise MediaDenied('guarded_model_budget_required')
         usage = OCRUsage(self, source)
         row = await self.current()
-        from .billing import scoped
+        from ...model_billing import scoped
         billing = scoped(self.service.app,self.inbound.endpoint,'ocr',self.inbound.actor,
             turn_id=row['journal_turn_id'],current=usage.current)
         scope = (nullcontext() if parent is not None else model_budget_scope(ModelCallBudget(

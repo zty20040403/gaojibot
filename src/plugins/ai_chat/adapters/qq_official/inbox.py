@@ -527,7 +527,7 @@ class OfficialInboxStore:
                     and target["canonical_scope_key"] == endpoint.scope.key
                     and self.admitted(cursor, endpoint, actor)):
                 if self.source_authority is not None:
-                    from .migration_types import MigrationDenied
+                    from ...execution_control import MigrationDenied
                     try:
                         self.source_authority.require_inbox(cursor, inbox_id, endpoint=endpoint,
                                                             actor=actor, operation="ingest")
@@ -591,7 +591,7 @@ class OfficialInboxStore:
                                           (endpoint.key,)).fetchone()
         native_admission = None
         if isinstance(decoded, DecodedMessage) and self.source_authority is not None:
-            from .migration_types import MigrationDenied
+            from ...execution_control import MigrationDenied
             try:
                 native_admission = self.source_authority.admit(cursor, token=token, decoded=decoded, received_at=now)
             except MigrationDenied:

@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import re
 
 from .conversation_scope import ConversationScope, _decode_key, _encode_key
-from .platform_types import ActorKey, InboundMessage
+from .platform_types import AccountKey, ActorKey, InboundMessage
+
+
+def account_job_kind(stage: str, account_key: str) -> str:
+    if stage not in {"ingest", "turn", "agent", "subagent", "file", "file_import", "reminder", "routine", "wiki", "semantic"} or AccountKey.parse(account_key).platform != "qq-official":
+        raise ValueError("Invalid official account job stage")
+    return "qq_official." + stage + "." + hashlib.sha256(account_key.encode("utf-8")).hexdigest()
 
 
 SETTING_NAMES = frozenset({"default", "member-default", "enabled", "vision-auto-describe"})

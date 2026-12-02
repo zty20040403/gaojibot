@@ -305,6 +305,6 @@ class ContainerToolSession:
                 raise RuntimeError('当前环境未启用唤醒通道')
             result = await self.units_handler.wake(self.scope, str(arguments['text']), unit=str(arguments.get('unit') or ''))
             return json.dumps(result, ensure_ascii=False)
-        from .adapters.qq_official.billing import scoped
+        from .model_billing import scoped
         with scoped(self.app, self.endpoint, 'semantic_index', current=self.scope.current):
             return await self.registry.execute(self.turn, name, arguments)

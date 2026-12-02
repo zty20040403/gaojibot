@@ -7,33 +7,11 @@ and while waiting; cancelling cannot undo a request already sent to a provider.
 """
 import asyncio
 import copy
-from contextlib import suppress
 
-from src.plugins.ai_chat.billing_context import drain
+from src.plugins.ai_chat.execution_control import guarded_wait
 from src.plugins.ai_chat.model_budget import active_model_budget
 from src.plugins.ai_chat.vision_worker import VisionWorker
-from .media_refs import ExternalText, MediaDenied, bounded_text
-
-
-async def guarded_wait(awaitable, current, *, timeout=45, interval=0.2):
-    task = asyncio.create_task(awaitable)
-    try:
-        async with asyncio.timeout(timeout):
-            while True:
-                await current()
-                done, _ = await asyncio.wait({task}, timeout=interval)
-                if done:
-                    result = task.result()
-                    await current()
-                    return result
-    finally:
-        if not task.done():
-            task.cancel()
-            # A current/timeout failure may already be draining the cancelled
-            # model when its outer worker is cancelled. Never forward that
-            # second cancellation into the same socket/known-usage cleanup.
-            with suppress(asyncio.CancelledError):
-                await drain(task)
+from .types import ExternalText, MediaDenied, bounded_text
 
 
 class _GuardedGateway:

@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
-from .media_refs import MediaDenied, bounded_text
+from .types import MediaDenied, bounded_text
 
 
 @dataclass(frozen=True)

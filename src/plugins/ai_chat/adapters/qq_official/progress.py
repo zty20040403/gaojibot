@@ -4,7 +4,7 @@ import logging
 from ...message_ir import MessageBody, TextNode
 from ...platform_types import ActorKey, EndpointKey
 from ...tool_invocation import active_tool_step
-from .send_types import digest, stable_json
+from ...delivery_types import digest, stable_json
 from .renderer import render_plan
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ from src.bot_storage import DatabaseError
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.interest_sharing import InterestSharing, eligible
 from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease
-from src.plugins.ai_chat.adapters.qq_official.migration_types import MigrationDenied
+from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.adapters.qq_official.native_background import NativeBackgroundService
 from src.plugins.ai_chat.adapters.qq_official.native_background_factory import background_factory
 from src.plugins.ai_chat.adapters.qq_official.proactive_ingress import ProactiveIngress

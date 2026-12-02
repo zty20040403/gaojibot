@@ -4,12 +4,13 @@ Only trusted host factories construct sources. The caller performs admission
 before begin; finish records a receipt even after cancellation/revocation. No
 request body, response text, URL, API key or VM-reported count is persisted.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import json
 import secrets
 import time
 
+from .billing_context import BillingContext, billing_scope
 from .billing_sources import metadata
 from . import daily_budgets
 from .model_pricing import ModelPricing
@@ -33,6 +34,25 @@ class BillingSource:
         if self.actor is not None and (not isinstance(self.actor,ActorKey) or self.actor.identity_kind=='bot'
                 or not self.actor.matches_endpoint(self.endpoint)):
             raise ValueError('billing_actor_endpoint_mismatch')
+
+
+def scoped(app,endpoint,purpose,actor=None,*,current=None,**links):
+    store = getattr(app,'model_billing',None)
+    if store is None:return nullcontext()
+    return billing_scope(BillingContext(store,BillingSource(endpoint,purpose,actor,**links),app.db_call,current))
+
+
+def foreground(runtime,app):
+    def scope(inbound,platform,turn_id):
+        def check():
+            if platform.inbound!=inbound:raise PermissionError('billing_turn_source_changed')
+            with runtime.store.transaction() as cursor:
+                row = platform.execution.current(cursor,int(runtime.store.clock()))
+                if row['state']!='executing' or row['journal_turn_id']!=turn_id:
+                    raise PermissionError('billing_turn_source_changed')
+        return scoped(app,inbound.endpoint,'turn',inbound.actor,turn_id=turn_id,
+            current=lambda:runtime._calls(check))
+    return scope
 
 
 class ModelBilling:

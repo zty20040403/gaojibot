@@ -13,7 +13,7 @@ from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 from src.qq_official.errors import QQAPIError
 from .binding import BindingEffect
 from .lease import LeaseLost, assert_epoch
-from .send_types import SendOutcome
+from ...delivery_types import SendOutcome
 from .rate_limit import RateLimiter
 from .official_metrics import observe
 

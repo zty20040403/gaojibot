@@ -12,9 +12,10 @@ from pathlib import Path
 import time
 from typing import Any
 
-from .adapters.qq_official.content_reader import PinnedContentReader
-from .adapters.qq_official.media_refs import LedgerMediaResolver, MediaDenied, MediaRef
-from .adapters.qq_official.vision_adapter import guarded_wait
+from .media.content_reader import PinnedContentReader
+from .media.types import MediaDenied, MediaRef
+from .adapters.qq_official.media_refs import LedgerMediaResolver
+from .execution_control import guarded_wait
 from .image_captions import CaptionSettings, sticker_collection
 from .message_ir import body_from_json, render_prompt_text
 from .model_budget import ModelCallBudget, model_budget_scope
@@ -108,7 +109,7 @@ class OfficialCaptionWorker:
                 reservations.append((event,reservation))
             budget = ModelCallBudget(65536, max_requests=1,
                 before_request=lambda: resolver.require(source), reserve_request=reserve)
-            from .adapters.qq_official.billing import scoped
+            from .model_billing import scoped
             with model_budget_scope(budget),scoped(self.app,endpoint,'image_caption',actor,
                     current=lambda:resolver.require(source)):
                 if sticker:

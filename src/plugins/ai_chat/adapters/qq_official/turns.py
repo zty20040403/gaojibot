@@ -32,8 +32,8 @@ from .conversation_control import permitted
 from .lease import LeaseLost, assert_epoch
 from .official_metrics import observe
 from .renderer import render_plan
-from .sections import ReplyStream
-from .vision_adapter import guarded_wait
+from ...reply_paragraphs import ReplyStream
+from ...execution_control import guarded_wait
 from .turn_platform import (
     ExecutionBinding, ExecutionError, ExecutionFenceLost, ExecutionHandle,
     OfficialTurnPlatform, PlatformBoundaryError, TransportState, assert_execution_current,
@@ -782,7 +782,7 @@ def build_turn_consumer(runtime, token, app):
                         and (row["binding_state"] == "active" if endpoint.kind == "group"
                              else row["binding_state"] != "revoked"))
 
-    from .billing import foreground
+    from ...model_billing import foreground
     service_options = {"scope_enabled": scope_enabled, "billing_factory": foreground(runtime, app)}
     media = getattr(runtime, "media_service", None)
     if media is not None:

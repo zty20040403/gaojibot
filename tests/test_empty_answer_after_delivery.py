@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from src.bot_storage import DatabaseCalls
-from src.plugins.ai_chat.adapters.qq_official.media_refs import MediaDenied
+from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.adapters.qq_official.media_tools import media_registry
 from src.plugins.ai_chat.adapters.qq_official.progress import ProgressEmitter
 from src.plugins.ai_chat.application import ChatFailure

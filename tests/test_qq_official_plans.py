@@ -5,7 +5,7 @@ from tests.qq_official_outbox_fixture import OutboxFixture
 from src.plugins.ai_chat.message_ir import MessageBody, TextNode
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 from src.plugins.ai_chat.adapters.qq_official.lease import LeaseLost
-from src.plugins.ai_chat.adapters.qq_official.send_types import OutboxInvariantError
+from src.plugins.ai_chat.delivery_types import OutboxInvariantError
 from src.plugins.ai_chat.adapters.qq_official.plans import enqueue_plan
 from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
 

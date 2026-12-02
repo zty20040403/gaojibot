@@ -5,7 +5,7 @@ import json
 import time
 
 from .adapters.qq_official.conversation_control import permitted,state
-from .adapters.qq_official.keys import account_job_kind
+from .conversation_keys import account_job_kind
 from .adapters.qq_official.lease import assert_epoch
 from .conversation_scope import ConversationScope
 from .ledger import MessageLedger

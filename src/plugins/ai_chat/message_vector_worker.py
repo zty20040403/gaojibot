@@ -1,9 +1,9 @@
 """Account-owned derived indexing; no VM channel, actor grants or QQ send effects."""
 import asyncio
 
-from .adapters.qq_official.billing import scoped
+from .model_billing import scoped
 from .adapters.qq_official.lease import LeaseLost
-from .adapters.qq_official.vision_adapter import guarded_wait
+from .execution_control import guarded_wait
 from .billing_context import drain
 from .message_vectors import MessageVectorJobs
 from .workers.durable_jobs import DurableJobWorker

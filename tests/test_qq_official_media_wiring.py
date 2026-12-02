@@ -16,14 +16,14 @@ import httpx2
 
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration, HostConfigurationError, ConfiguredHost
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaConfig, _read_library_bytes
-from src.plugins.ai_chat.adapters.qq_official.media_refs import MediaDenied
+from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.ledger import CanonicalMessage
 from src.plugins.ai_chat.message_ir import MessageBody, MediaNode
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey, InboundMessage, PlatformFeatures
 from src.plugins.ai_chat.tools import neutral_registry_for
 from src.plugins.ai_chat.tools.state import ToolContext, TurnState
 from src.plugins.ai_chat.conversation_scope import ConversationScope
-from src.plugins.ai_chat.adapters.qq_official.content_reader import PinnedContentReader, PinnedMediaTransport
+from src.plugins.ai_chat.media.content_reader import PinnedContentReader, PinnedMediaTransport
 from src.plugins.ai_chat.adapters.qq_official.codec import decode_message
 from src.qq_official.events import parse_dispatch
 from tests.test_qq_official_image_formats import png

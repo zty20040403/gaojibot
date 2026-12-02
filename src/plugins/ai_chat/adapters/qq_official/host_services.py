@@ -2,7 +2,7 @@
 from contextlib import nullcontext
 import time
 
-from .migration_types import MigrationDenied
+from ...execution_control import MigrationDenied
 
 
 class BoundRoutes:

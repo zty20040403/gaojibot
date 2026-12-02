@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from src.plugins.ai_chat.conversation_config import snapshot, proactive_attention, in_quiet_utc
 from src.plugins.ai_chat.global_interest import read_candidates
 from src.plugins.ai_chat.message_ir import MessageBody, TextNode
-from .migration_types import MigrationDenied
+from ...execution_control import MigrationDenied
 from .proactive_ingress import wake_available
 from .renderer import render_plan
 

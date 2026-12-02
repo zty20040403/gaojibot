@@ -10,7 +10,7 @@ import httpx2
 
 from src.bot_storage import DatabaseCalls
 from src.bot_storage.media_cleanup import LegacyMediaCleanup
-from src.plugins.ai_chat.adapters.qq_official.content_reader import PinnedContentReader, PinnedMediaTransport
+from src.plugins.ai_chat.media.content_reader import PinnedContentReader, PinnedMediaTransport
 from src.plugins.ai_chat.image_captions import CaptionSettings
 from src.plugins.ai_chat.llm_gateway import LLMGateway
 from src.plugins.ai_chat.media_library import MediaLibrary

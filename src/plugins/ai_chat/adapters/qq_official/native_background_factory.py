@@ -48,7 +48,7 @@ def background_factory(*,proactive_configuration=ProactiveConfiguration(),proact
                     or PERSONA
                 ),
             )
-            from .billing import scoped
+            from ...model_billing import scoped
             proactive=ProactiveIngress(token=token,transaction=runtime.store.transaction,admission=runtime.store.admitted,
                 outbox=runtime.outbox,scorer=scorer,clock=runtime.store.clock,database_calls=runtime._calls,
                 billing=lambda endpoint,actor,current:scoped(app,endpoint,'proactive',actor,current=current),

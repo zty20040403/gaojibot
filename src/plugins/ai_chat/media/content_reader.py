@@ -14,7 +14,7 @@ from src.plugins.ai_chat.message_ir import CardNode, MediaNode, TextNode
 from src.plugins.ai_chat.pinned_http import (
     HttpPolicy, MAX_RESPONSE_BYTES, McpTransportDenied, PinnedHttpTransport,
 )
-from .media_refs import ExternalText, MediaDenied, bounded_text, text_link
+from .types import ExternalText, MediaDenied, bounded_text, text_link
 
 
 @dataclass(frozen=True)

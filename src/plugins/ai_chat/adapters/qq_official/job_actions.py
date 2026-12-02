@@ -4,7 +4,7 @@ import re
 
 from ...application.owned_sandbox import workspace_path
 from ...tool_invocation import active_tool_call_id
-from .send_types import OutboxInvariantError, digest
+from ...delivery_types import OutboxInvariantError, digest
 from .vm_http import REQUEST
 
 

@@ -14,10 +14,11 @@ from .binding import control_authorized, control_for_delivery
 from .identity_store import snapshot
 from .job_actions import delivery_current
 from .lease import assert_epoch
-from .migration_types import MigrationDenied
+from ...execution_control import MigrationDenied
 from .plans import DEFAULT_MAX_WAIT_SECONDS, enqueue_plan
 from .renderer import content_payload, render_plan, restore_plan
-from .send_types import OfficialAttemptContext, OutboxInvariantError, SendOutcome, SendReservation, digest, stable_json
+from ...delivery_types import OutboxInvariantError, SendOutcome, SendReservation, digest, stable_json
+from .send_types import OfficialAttemptContext
 
 
 _ENDPOINT_HEAD = """NOT EXISTS (

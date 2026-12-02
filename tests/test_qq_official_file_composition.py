@@ -298,7 +298,7 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
         async def background(engine, row, session, **kwargs):
             from src.plugins.ai_chat.background_tools import workspace_owner
             from src.plugins.ai_chat.platform_types import EndpointKey
-            from src.plugins.ai_chat.adapters.qq_official.send_types import SendOutcome
+            from src.plugins.ai_chat.delivery_types import SendOutcome
             owner = workspace_owner(EndpointKey.parse(row['endpoint_key']))
             sid = (await self.manager.ensure_default(owner))['sandbox_id']
             await self.manager.write_file(owner, sid, 'result.pdf', b'TEST_PDF')

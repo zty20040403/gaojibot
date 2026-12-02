@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
 
-from src.plugins.ai_chat.adapters.qq_official.media_refs import MediaDenied
+from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import sticker_filename
 from src.plugins.ai_chat.adapters.qq_official.media_tools import _send_sticker
 from src.plugins.ai_chat.tools.state import ToolContext, TurnState

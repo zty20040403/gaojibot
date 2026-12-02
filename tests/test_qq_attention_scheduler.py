@@ -14,7 +14,7 @@ from src.plugins.ai_chat.conversation_config import change
 from src.plugins.ai_chat.platform_types import EndpointKey
 from src.plugins.ai_chat.adapters.qq_official.native_background_factory import background_factory,ProactiveConfiguration
 from src.plugins.ai_chat.adapters.qq_official.proactive_ingress import ProactiveIngress,record_group_activity
-from src.plugins.ai_chat.adapters.qq_official.migration_types import MigrationDenied
+from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.proactive import ProactiveDecision
 
 

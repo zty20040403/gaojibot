@@ -19,7 +19,8 @@ from src.plugins.ai_chat.message_ir import (
 )
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 from src.qq_official.outgoing import escape_platform_tags
-from .sections import normalize_markdown, section_spans
+from ...reply_paragraphs import section_spans
+from .sections import normalize_markdown
 
 VERSION = "qq-render-v1"
 MAX_SOURCE_CHARS = 262144

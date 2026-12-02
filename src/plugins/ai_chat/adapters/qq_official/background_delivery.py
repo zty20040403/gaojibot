@@ -14,7 +14,7 @@ from ...tool_policy import ToolCatalog, policy_for_tool
 from ...tools import neutral_registry_for
 from ...tools.background import DEFINITIONS
 from ...tools.state import ToolContext, TurnState
-from .billing import scoped
+from ...model_billing import scoped
 from .job_actions import receipt_details, receipt_summary
 from .renderer import render_plan
 

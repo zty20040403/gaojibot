@@ -6,8 +6,9 @@ import math
 import re
 import time
 
-from .adapters.qq_official.media_refs import LedgerMediaResolver, MediaRef, MediaDenied, bounded_text
-from .adapters.qq_official.vision_adapter import guarded_wait
+from .adapters.qq_official.media_refs import LedgerMediaResolver
+from .media.types import MediaRef, MediaDenied, bounded_text
+from .execution_control import guarded_wait
 from .message_ir import MediaNode, body_from_json, body_to_json, render_prompt_text
 from .model_budget import ModelCallBudget, model_budget_scope
 from .prompt_context import quote_evidence
@@ -116,7 +117,7 @@ class VideoSession:
         budget = ModelCallBudget(profile.max_input_tokens+(profile.max_output_tokens or 4096),max_requests=1,
             before_request=lambda: self.resolver.require(source),reserve_request=reserve)
         try:
-            from .adapters.qq_official.billing import scoped
+            from .model_billing import scoped
             with model_budget_scope(budget),scoped(self.app,self.inbound.endpoint,'video',self.inbound.actor,
                     background_job_id=self.job_id,current=lambda:self.resolver.require(source)):
                 response = await guarded_wait(self.app.llm_gateway.create_completion(profile,model=profile.model,messages=[

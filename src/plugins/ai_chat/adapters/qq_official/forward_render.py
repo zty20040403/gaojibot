@@ -10,7 +10,7 @@ import zipfile
 
 from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
 from src.plugins.ai_chat.message_ir import ForwardNode, MessageBody, TextNode
-from .media_refs import MediaDenied
+from ...media.types import MediaDenied
 
 
 @dataclass(frozen=True)

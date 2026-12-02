@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaSession
-from src.plugins.ai_chat.adapters.qq_official.media_refs import MediaDenied
+from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.message_ir import MediaNode, MessageBody, TextNode
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey

@@ -1,5 +1,5 @@
 """Account background composition: proactive replies and their source guard."""
-from src.plugins.ai_chat.adapters.qq_official.migration_types import MigrationDenied
+from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.adapters.qq_official.proactive_ingress import ProactiveCandidate
 
 

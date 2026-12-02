@@ -14,7 +14,7 @@ import time
 
 import httpx
 
-from ..adapters.qq_official.image_formats import detect_image
+from ..media.image_formats import detect_image
 from ..application.owned_sandbox import OwnedSandboxExecutor, workspace_path
 from ..tool_images import ToolImage
 from .owned_sandbox import enabled as sandbox_enabled

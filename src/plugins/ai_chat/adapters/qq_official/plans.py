@@ -9,7 +9,7 @@ from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 from .binding import control_authorized
 from .lease import assert_epoch
 from .renderer import RenderedPlan, content_payload
-from .send_types import OutboxInvariantError, PlanRef, digest, stable_json
+from ...delivery_types import OutboxInvariantError, PlanRef, digest, stable_json
 
 PURPOSE_PRIORITIES = {
     "final": 0,

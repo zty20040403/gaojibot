@@ -50,7 +50,7 @@ async def keyword_hits(app,scope,*,terms,limit,**filters):
 
 
 async def search_messages(app,source,query,*,terms,who,after_id,before_id,limit):
-    from .adapters.qq_official.vision_adapter import guarded_wait
+    from .execution_control import guarded_wait
     billing,service = active_billing(),getattr(app,'semantic_recall',None)
     if (billing is None or not callable(billing.current) or billing.store is not app.model_billing
         or billing.source.endpoint!=source.endpoint or billing.source.actor!=source.actor):

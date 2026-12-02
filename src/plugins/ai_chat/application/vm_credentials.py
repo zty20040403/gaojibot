@@ -5,8 +5,8 @@ from pathlib import Path
 import re
 from uuid import UUID
 
-from ... import sandbox_identity
-from ...background_tools import workspace_owner
+from .. import sandbox_identity
+from ..background_tools import workspace_owner
 
 
 class VMCredentials:

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from src.plugins.ai_chat.conversation_config import change
 from src.plugins.ai_chat.platform_types import EndpointKey
-from src.plugins.ai_chat.adapters.qq_official.migration_types import MigrationDenied
+from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.adapters.qq_official.native_background_factory import background_factory,ProactiveConfiguration
 from tests import test_qq_official_turn_endtoend as base
 from tests.test_qq_official_runtime_sender import verified_ready_platform

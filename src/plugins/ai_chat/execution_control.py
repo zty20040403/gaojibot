@@ -1,9 +1,77 @@
 """Execution fences shared by tools, models and delivery workers."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable
+
+from .billing_context import drain
+
+
+async def guarded_wait(awaitable, current, *, timeout=45, interval=0.2):
+    task = asyncio.create_task(awaitable)
+    try:
+        async with asyncio.timeout(timeout):
+            while True:
+                await current()
+                done, _ = await asyncio.wait({task}, timeout=interval)
+                if done:
+                    result = task.result()
+                    await current()
+                    return result
+    finally:
+        if not task.done():
+            task.cancel()
+            # A current/timeout failure may already be draining the cancelled
+            # model when its outer worker is cancelled. Never forward that
+            # second cancellation into the same socket/known-usage cleanup.
+            with suppress(asyncio.CancelledError):
+                await drain(task)
+
+
+@dataclass(frozen=True)
+class Work:
+    endpoint: str
+    generation: int
+    kind: str
+    job_id: int | None
+
+
+class ConversationTasks:
+    def __init__(self):
+        self.active = {}
+
+    @contextmanager
+    def track(self, endpoint, generation, *, kind='turn', job_id=None):
+        task = asyncio.current_task()
+        previous = self.active.get(task)
+        self.active[task] = Work(endpoint,generation,kind,job_id)
+        try:
+            yield
+        finally:
+            if previous is None:
+                self.active.pop(task,None)
+            else:
+                self.active[task] = previous
+
+    def interrupt(self, endpoint, *, before_generation=None, kind=None):
+        for task,work in tuple(self.active.items()):
+            if (work.endpoint==endpoint and (kind is None or work.kind==kind)
+                    and (before_generation is None or work.generation<before_generation)
+                    and not task.cancelling()):
+                task.cancel()
+
+    def cancel_jobs(self, jobs):
+        for task,work in tuple(self.active.items()):
+            if work.job_id in jobs and not task.cancelling():
+                task.cancel()
+
+
+class MigrationDenied(ValueError):
+    def __init__(self, reason="migration_unavailable"):
+        super().__init__(reason)
 
 
 @dataclass(frozen=True)

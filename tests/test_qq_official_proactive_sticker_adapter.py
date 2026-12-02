@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.plugins.ai_chat.adapters.qq_official.media_refs import MediaDenied
+from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaConfig, OfficialMediaService
 from src.plugins.ai_chat.adapters.qq_official.proactive_ingress import ProactiveIngress
 

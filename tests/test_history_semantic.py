@@ -7,7 +7,7 @@ import unittest
 import httpx
 
 from src.bot_storage import DatabaseCalls
-from src.plugins.ai_chat.adapters.qq_official.billing import scoped
+from src.plugins.ai_chat.model_billing import scoped
 from src.plugins.ai_chat.billing_context import billing_scope
 from src.plugins.ai_chat.conversation_scope import ConversationScope
 from src.plugins.ai_chat.ledger import MessageLedger

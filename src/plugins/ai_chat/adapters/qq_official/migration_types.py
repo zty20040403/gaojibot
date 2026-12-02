@@ -7,11 +7,7 @@ import weakref
 
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 from src.plugins.ai_chat.conversation_scope import ConversationScope
-
-
-class MigrationDenied(ValueError):
-    def __init__(self, reason="migration_unavailable"):
-        super().__init__(reason)
+from src.plugins.ai_chat.execution_control import MigrationDenied
 
 
 def encoded(value):

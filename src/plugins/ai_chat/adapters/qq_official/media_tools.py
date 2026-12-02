@@ -10,7 +10,7 @@ from src.plugins.ai_chat.tools.registry import FunctionTool, ToolRegistry
 from src.plugins.ai_chat.tools.stickers import fresh_first, recent_sends
 from src.plugins.ai_chat.tool_images import ToolImage
 from .image_formats import IMAGE_MIMES
-from .media_refs import ExternalText, MediaDenied
+from ...media.types import ExternalText, MediaDenied
 
 NAMES = frozenset({'view_image','transcribe_voice','view_forward','send_forward_summary',
                    'read_attachment','send_sticker','reply_with_voice','import_file_to_sandbox'})

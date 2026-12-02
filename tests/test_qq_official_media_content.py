@@ -26,11 +26,12 @@ from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
 from src.plugins.ai_chat.vision_worker import VisionWorker
 from src.qq_official.events import parse_dispatch
 
-from src.plugins.ai_chat.adapters.qq_official.content_reader import DownloadedContent, PinnedContentReader, PinnedMediaTransport, read_text_document
+from src.plugins.ai_chat.media.content_reader import DownloadedContent, PinnedContentReader, PinnedMediaTransport, read_text_document
 from src.plugins.ai_chat.adapters.qq_official.forward_render import ForwardLimits, forward_text, render_forward
-from src.plugins.ai_chat.adapters.qq_official.local_asr import LocalASR, LocalASRConfig, _process
-from src.plugins.ai_chat.adapters.qq_official.media_refs import LedgerMediaResolver, MediaDenied, MediaRef, transcribe
-from src.plugins.ai_chat.adapters.qq_official.vision_adapter import VisionAdapter
+from src.plugins.ai_chat.media.local_asr import LocalASR, LocalASRConfig, _process
+from src.plugins.ai_chat.media.types import MediaDenied, MediaRef
+from src.plugins.ai_chat.adapters.qq_official.media_refs import LedgerMediaResolver, transcribe
+from src.plugins.ai_chat.media.vision_adapter import VisionAdapter
 
 ACCOUNT = AccountKey('qq-official', 'TEST_MEDIA_APP', 'test')
 ENDPOINT = EndpointKey(ACCOUNT, 'group', 'TEST_GROUP_甲')
@@ -238,7 +239,7 @@ class ASRTests(Fixtures):
                 if args[0] == 'whisper-cli':
                     Path(args[args.index('-of') + 1]).with_suffix('.txt').write_text('真实假转写', encoding='utf-8')
                 return b''
-            with patch('src.plugins.ai_chat.adapters.qq_official.local_asr.shutil.which', return_value='/TEST/configured'):
+            with patch('src.plugins.ai_chat.media.local_asr.shutil.which', return_value='/TEST/configured'):
                 text = await LocalASR(config, process=process).transcribe(WAV, current=current)
             self.assertEqual(text, '真实假转写')
             self.assertEqual(len(calls), 3)
@@ -412,7 +413,8 @@ class Block:
         if name == 'nonebot' or name.startswith('nonebot.'):
             raise RuntimeError('unexpected_nonebot')
 sys.meta_path.insert(0, Block())
-from src.plugins.ai_chat.adapters.qq_official import media_refs, content_reader, vision_adapter, local_asr, forward_render, media_runtime
+from src.plugins.ai_chat.media import content_reader, vision_adapter, local_asr
+from src.plugins.ai_chat.adapters.qq_official import media_refs, forward_render, media_runtime
 assert not any(n == 'nonebot' or n.startswith('nonebot.') for n in sys.modules)
 '''
         result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,

@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import httpx2
 
-from src.plugins.ai_chat.adapters.qq_official.content_reader import PinnedContentReader, PinnedMediaTransport
+from src.plugins.ai_chat.media.content_reader import PinnedContentReader, PinnedMediaTransport
 from src.plugins.ai_chat.adapters.qq_official.image_input import current_images, read_image
-from src.plugins.ai_chat.adapters.qq_official.media_refs import MediaDenied, MediaRef
+from src.plugins.ai_chat.media.types import MediaDenied, MediaRef
 from src.plugins.ai_chat.agent_loop import _build_messages, ask_deepseek_with_tools
 from src.plugins.ai_chat.model_catalog import ModelCapabilities, ModelProfile
 from src.plugins.ai_chat.tool_images import ToolImage

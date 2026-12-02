@@ -15,7 +15,7 @@ from src.plugins.ai_chat.adapters.qq_official import sender as sender_module
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.lease import LeaseLost, assert_epoch
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
-from src.plugins.ai_chat.adapters.qq_official.send_types import digest, stable_json
+from src.plugins.ai_chat.delivery_types import digest, stable_json
 from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
 from src.plugins.ai_chat.adapters.qq_official.sender import OfficialSender
 from src.plugins.ai_chat.delivery import DeliveryStore

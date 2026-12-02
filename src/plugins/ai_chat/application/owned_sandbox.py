@@ -388,7 +388,7 @@ class OwnedSandboxExecutor:
         return None
 
     async def _execute_send_image(self, arguments: dict) -> str:
-        from src.plugins.ai_chat.adapters.qq_official.image_formats import (
+        from src.plugins.ai_chat.media.image_formats import (
             ImageFormatError,
             detect_image,
             mime_matches_filename,
@@ -505,7 +505,7 @@ class OwnedSandboxExecutor:
         return ToolImage(meta, f'data:video/mp4;base64,{b64}')
 
     async def _execute_run_code(self, arguments: dict, *, model_profile=None):
-        from src.plugins.ai_chat.adapters.qq_official.image_formats import detect_image
+        from src.plugins.ai_chat.media.image_formats import detect_image
 
         code = _text(arguments.get('code'), maximum=65536)
         extra_args = arguments.get('args')

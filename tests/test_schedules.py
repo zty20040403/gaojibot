@@ -9,7 +9,7 @@ from unittest.mock import patch
 from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
-from src.plugins.ai_chat.adapters.qq_official.send_types import SendReservation
+from src.plugins.ai_chat.delivery_types import SendReservation
 from src.plugins.ai_chat.config import settings
 from src.plugins.ai_chat.delivery import DeliveryStore
 from src.plugins.ai_chat.model_catalog import ModelCatalog

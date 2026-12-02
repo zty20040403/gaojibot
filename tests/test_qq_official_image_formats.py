@@ -5,8 +5,9 @@ import struct
 import unittest
 import zlib
 
-from src.plugins.ai_chat.adapters.qq_official.image_formats import (
-    ImageFormatError, artifact_filename, detect_image, file_type_for_mime,
+from src.plugins.ai_chat.adapters.qq_official.image_formats import file_type_for_mime
+from src.plugins.ai_chat.media.image_formats import (
+    ImageFormatError, artifact_filename, detect_image,
 )
 
 

@@ -15,10 +15,10 @@ import psycopg
 from src.bot_storage import DatabaseError
 
 from .conversation_control import state as control_state
-from .media_refs import MediaDenied
+from ...media.types import MediaDenied
 from src.plugins.ai_chat.adapters.qq_official.lease import assert_epoch,LeaseLost as AccountLeaseLost
 from src.plugins.ai_chat.adapters.qq_official.identity_store import snapshot
-from src.plugins.ai_chat.adapters.qq_official.migration_types import MigrationDenied
+from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.execution_control import JobFence,active_job_fence,LeaseLost
 from src.plugins.ai_chat.platform_types import EndpointKey,ActorKey,AccountKey
 from src.plugins.ai_chat.proactive import is_candidate_message
@@ -221,7 +221,7 @@ class ProactiveIngress:
                       for r in reversed(recent)),ep,actor)
 
     async def score(self,source,record_decision):
-        from .vision_adapter import guarded_wait
+        from ...execution_control import guarded_wait
         text,history,endpoint,actor=await self.calls(self._text,source)
         async def invoke():
             await self.current(source)

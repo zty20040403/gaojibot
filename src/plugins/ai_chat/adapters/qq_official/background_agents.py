@@ -21,7 +21,7 @@ from ...tools.background import search_handoff
 from ...platform_types import ActorKey, EndpointKey, InboundMessage
 from .job_actions import JobFileActions, receipt_details, receipt_summary
 from .lease import assert_epoch
-from .keys import account_job_kind
+from ...conversation_keys import account_job_kind
 
 
 # A guest-exec argument is capped at 128 KiB, and base64 grows it by a third.
