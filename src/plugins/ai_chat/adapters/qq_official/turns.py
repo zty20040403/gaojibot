@@ -29,7 +29,7 @@ from src.plugins.ai_chat.timeline import render_line
 
 from .commands import guarded_services, route_command, usage_callback
 from .conversation_control import permitted
-from .lease import LeaseLost, assert_epoch
+from ...platform_delivery.lease import LeaseLost, assert_epoch
 from .official_metrics import observe
 from .renderer import render_plan
 from ...reply_paragraphs import ReplyStream

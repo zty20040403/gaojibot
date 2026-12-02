@@ -44,7 +44,7 @@ class DetailTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
  async def test_real_ingest_execution_deadline_and_safe_reason(self):
   from src.plugins.ai_chat.adapters.qq_official.inbox import record_pending_inbox
   from src.plugins.ai_chat.adapters.qq_official.turns import claim_execution
-  from src.plugins.ai_chat.adapters.qq_official.lease import assert_epoch
+  from src.plugins.ai_chat.platform_delivery.lease import assert_epoch
   from src.plugins.ai_chat.ledger import MessageLedger
   ledger=MessageLedger(self.database);self.addCleanup(ledger.close)
   receipt=self.receive('SECRET_MODEL_BODY https://private/?token=TEST_SECRET')

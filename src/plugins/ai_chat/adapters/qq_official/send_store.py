@@ -11,9 +11,9 @@ from src.plugins.ai_chat.message_ir import MediaNode, MessageBody, TextNode, bod
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 
 from .binding import control_authorized, control_for_delivery
-from .identity_store import snapshot
+from ...platform_delivery.identity_store import snapshot
 from .job_actions import delivery_current
-from .lease import assert_epoch
+from ...platform_delivery.lease import assert_epoch
 from ...execution_control import MigrationDenied
 from .plans import DEFAULT_MAX_WAIT_SECONDS, enqueue_plan
 from .renderer import content_payload, render_plan, restore_plan

@@ -17,7 +17,7 @@ from unittest.mock import patch
 from aiohttp import web
 
 from tests import test_qq_official_runtime as runtime_fixture
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease
 from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.message_ir import MessageBody, TextNode

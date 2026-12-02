@@ -16,8 +16,8 @@ from src.bot_storage import DatabaseError
 
 from .conversation_control import state as control_state
 from ...media.types import MediaDenied
-from src.plugins.ai_chat.adapters.qq_official.lease import assert_epoch,LeaseLost as AccountLeaseLost
-from src.plugins.ai_chat.adapters.qq_official.identity_store import snapshot
+from src.plugins.ai_chat.platform_delivery.lease import assert_epoch,LeaseLost as AccountLeaseLost
+from src.plugins.ai_chat.platform_delivery.identity_store import snapshot
 from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.execution_control import JobFence,active_job_fence,LeaseLost
 from src.plugins.ai_chat.platform_types import EndpointKey,ActorKey,AccountKey
@@ -27,40 +27,12 @@ from src.plugins.ai_chat import daily_budgets
 from src.plugins.ai_chat.adapters.qq_official import peer_bots
 from src.plugins.ai_chat.adapters.qq_official.proactive_delivery import ProactiveLifetime,score_and_deliver
 
+from ...platform_delivery.attention import advance_attention, due_group
+
 logger = logging.getLogger(__name__)
 
 MAX_CLASSIFICATIONS_PER_HOUR = 60
 ATTENTION_BATCH = 20
-HOT_LOOK_SECONDS = 3
-QUIET_LOOK_SECONDS = 600
-
-
-def record_group_activity(cursor, endpoint, canonical, now, *, direct):
-    """The ledger transaction already holds this physical endpoint's row lock."""
-    if endpoint.kind != 'group':return
-    if direct:
-        # A late @ can promote an older message while newer work is pending.
-        cursor.execute('''UPDATE qq_official_endpoints SET
-            interest_after_lull=0,
-            attention_cursor=GREATEST(attention_cursor,?),
-            attention_end=GREATEST(attention_end,?),
-            attention_next_at=CASE WHEN attention_end>GREATEST(attention_cursor,?)
-                THEN attention_next_at ELSE NULL END,
-            attention_activity_at=GREATEST(COALESCE(attention_activity_at,0),?),
-            attention_suppressed_through=GREATEST(attention_suppressed_through,?)
-            WHERE endpoint_key=?''',(canonical,canonical,canonical,now,canonical,endpoint.key))
-        return
-    row=cursor.execute('''SELECT attention_cursor,attention_end,attention_next_at,attention_activity_at
-        FROM qq_official_endpoints WHERE endpoint_key=?''',(endpoint.key,)).fetchone()
-    gap=None if row['attention_activity_at'] is None else now-row['attention_activity_at']
-    # The fresh source expires in 30s; a long idle hint cannot delay it beyond that.
-    interval=HOT_LOOK_SECONDS if gap is None or gap<=15 or gap>=QUIET_LOOK_SECONDS else min(20,gap)
-    due=now+interval
-    hint=row['attention_next_at']
-    if hint is not None and (row['attention_end']>row['attention_cursor'] or hint>now):
-        due=min(hint,due)
-    cursor.execute('''UPDATE qq_official_endpoints SET attention_end=?,attention_next_at=?,attention_activity_at=?,interest_after_lull=?
-        WHERE endpoint_key=?''',(canonical,due,now,canonical if gap is not None and gap>=QUIET_LOOK_SECONDS else 0,endpoint.key))
 
 
 def wake_available(cursor, endpoint, now):
@@ -140,11 +112,7 @@ class ProactiveIngress:
             if snapshot(c,AccountKey.parse(self.token.account_key)) is None:
                 return None
             now=self._now()
-            physical=c.execute('''SELECT * FROM qq_official_endpoints
-                WHERE account_key=? AND kind='group' AND attention_end>attention_cursor
-                    AND attention_next_at<=?
-                ORDER BY attention_next_at,endpoint_key LIMIT 1 FOR UPDATE SKIP LOCKED''',
-                (self.token.account_key,now)).fetchone()
+            physical=due_group(c,self.token.account_key,now)
             if physical is None:return None
             start,end=physical['attention_cursor'],physical['attention_end']
             rows=c.execute('''SELECT i.inbox_id,i.canonical_message_id,i.received_at,i.turn_text,
@@ -160,10 +128,7 @@ class ProactiveIngress:
             previous=c.execute('''SELECT created_at FROM qq_official_proactive_observations
                 WHERE endpoint_key=? ORDER BY created_at DESC LIMIT 1''',
                 (physical['endpoint_key'],)).fetchone()
-            interval=(min(QUIET_LOOK_SECONDS,max(10,(now-previous['created_at'])*2))
-                      if previous is not None else 10)
-            c.execute('''UPDATE qq_official_endpoints SET attention_cursor=?,attention_next_at=?
-                WHERE endpoint_key=?''',(end,now+interval,physical['endpoint_key']))
+            advance_attention(c,physical['endpoint_key'],end,now,previous)
             if not batch or now>=batch[-1]['received_at']+30:return None
             chosen=next((item for item in reversed(batch)
                 if item['received_at']<=now<item['received_at']+30 and not item['trigger_requested']

@@ -13,7 +13,7 @@ from unittest.mock import Mock
 from src.bot_storage import DatabaseError
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.interest_sharing import InterestSharing, eligible
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease
 from src.plugins.ai_chat.execution_control import MigrationDenied
 from src.plugins.ai_chat.adapters.qq_official.native_background import NativeBackgroundService
 from src.plugins.ai_chat.adapters.qq_official.native_background_factory import background_factory

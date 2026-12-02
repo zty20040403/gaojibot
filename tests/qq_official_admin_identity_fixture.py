@@ -7,7 +7,7 @@ from src.plugins.ai_chat.platform_types import AccountKey
 from src.plugins.ai_chat.adapters.qq_official.authority import OwnerAuthority
 from src.plugins.ai_chat.adapters.qq_official.binding import BindingReducer
 from src.plugins.ai_chat.adapters.qq_official.inbox import OfficialInboxStore
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease,assert_epoch
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease,assert_epoch
 
 PASSWORD='TEST-bind-password-only-123456'
 class IdentityFixture:

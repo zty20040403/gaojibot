@@ -14,7 +14,7 @@ from ...background_tools import workspace_owner
 from ...platform_types import ActorKey, EndpointKey
 from ...sandbox import SANDBOX_ID_PATTERN
 from ...sandbox_identity import TOKEN
-from .lease import assert_epoch
+from ...platform_delivery.lease import assert_epoch
 
 
 @dataclass(frozen=True)

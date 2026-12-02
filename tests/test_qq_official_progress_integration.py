@@ -6,7 +6,7 @@ import unittest
 
 from tests import test_qq_official_turn_platform as platform_fixture
 from src.plugins.ai_chat.adapters.qq_official.sender import OfficialSender
-from src.plugins.ai_chat.adapters.qq_official.lease import assert_epoch
+from src.plugins.ai_chat.platform_delivery.lease import assert_epoch
 from src.qq_official.credentials import Credentials
 from src.qq_official.http import RestClient
 from src.qq_official.token import TokenManager

@@ -21,7 +21,7 @@ from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, BackgroundT
 from .conversation_control import permitted, state
 from .file_upload import FileUploadError, FileUploader, MAX_FILE_BYTES
 from ...media.image_formats import artifact_filename as canonical_artifact_filename
-from .lease import assert_epoch
+from ...platform_delivery.lease import assert_epoch
 from ...delivery_types import SendOutcome
 
 GENERATION_TOOLS = frozenset({

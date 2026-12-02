@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
+from ...platform_delivery.store import activate_route
 
 from .authority import OwnerAuthority, audit
 
@@ -174,8 +175,7 @@ class BindingReducer:
         if (endpoint['binding_state'] == 'active' and not links) or any(
                 (link['actor_key'], link['owner_key']) != (context.actor.key, owner.key) for link in links):
             return BindingDecision("conflict", "这个群已绑定其他 owner。")
-        cursor.execute("""UPDATE qq_official_endpoints SET binding_state='active',
-            route_epoch=route_epoch+1,updated_at=? WHERE endpoint_key=?""", (now, context.endpoint.key))
+        activate_route(cursor, context.endpoint, now)
         cursor.execute("""INSERT INTO qq_official_owner_actor_links
             (endpoint_key,account_key,actor_key,configured_owner_actor_key,endpoint_generation,
              revision,state,created_at,updated_at) VALUES (?,?,?,?,?,1,'active',?,?)

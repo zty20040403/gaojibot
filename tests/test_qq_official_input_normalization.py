@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.qq_official.events import parse_dispatch
 from src.plugins.ai_chat.adapters.qq_official.codec import DecodedMessage, decode_message
-from src.plugins.ai_chat.adapters.qq_official.lease import assert_epoch
+from src.plugins.ai_chat.platform_delivery.lease import assert_epoch
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.platform_types import AccountKey
 from tests.test_qq_official_inbox import OfficialInboxTests

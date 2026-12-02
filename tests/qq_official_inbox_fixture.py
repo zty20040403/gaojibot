@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 from src.plugins.ai_chat.adapters.qq_official.inbox import record_pending_inbox
-from src.plugins.ai_chat.adapters.qq_official.lease import LeaseLost
+from src.plugins.ai_chat.platform_delivery.lease import LeaseLost
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.platform_types import AccountKey, EndpointKey
 from src.plugins.ai_chat.storage.jobs import DurableJobStore

@@ -27,11 +27,12 @@ from .binding import BindingReducer
 from .config import OfficialConfig
 from .inbox import OfficialInboxStore
 from ...conversation_keys import account_job_kind
-from .lease import (
+from ...platform_delivery.lease import (
     DedicatedAccountLease, LeaseLost, LeaseRetryable, LeaseUnavailable,
     assert_epoch, transient_database_error,
 )
-from .identity_store import observe_ready, observe_self_api, snapshot
+from .identity_store import observe_ready, observe_self_api
+from ...platform_delivery.identity_store import snapshot
 from .send_store import OfficialSendStore
 from .official_metrics import observe
 

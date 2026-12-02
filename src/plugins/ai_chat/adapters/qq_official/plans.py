@@ -7,7 +7,7 @@ from src.plugins.ai_chat.message_ir import body_to_json
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 
 from .binding import control_authorized
-from .lease import assert_epoch
+from ...platform_delivery.lease import assert_epoch
 from .renderer import RenderedPlan, content_payload
 from ...delivery_types import OutboxInvariantError, PlanRef, digest, stable_json
 
@@ -70,7 +70,7 @@ def enqueue_plan(cursor, *, token, rendered: RenderedPlan, requester: ActorKey,
     if endpoint_row is None or EndpointKey.parse(endpoint_row["endpoint_key"]) != endpoint:
         raise OutboxInvariantError("delivery_endpoint_unavailable")
     if vm_action:
-        from .identity_store import snapshot
+        from ...platform_delivery.identity_store import snapshot
         author = snapshot(cursor, endpoint.account)
         if (author is None or requester != author.bot_actor or purpose != "unsolicited"
                 or source_native_message_id or source_canonical_message_id is not None or turn_id is not None

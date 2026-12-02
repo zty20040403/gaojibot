@@ -5,7 +5,7 @@ import unittest
 
 from tests.postgres_fixture import postgres_for_test
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease
 
 
 class OutboxFixture(unittest.TestCase):

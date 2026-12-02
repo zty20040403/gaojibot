@@ -11,7 +11,7 @@ import time
 from fastapi.responses import JSONResponse
 
 from src.plugins.ai_chat.observability import telemetry
-from src.plugins.ai_chat.adapters.qq_official.lease import _locally_current, _lock_parts
+from src.plugins.ai_chat.platform_delivery.lease import _locally_current, _lock_parts
 from .official_metrics import SAFE_STATES, finite, official_metrics
 
 RUNTIME_STATES=frozenset(('disabled','starting','waiting','active','paused','failed','stopped'))

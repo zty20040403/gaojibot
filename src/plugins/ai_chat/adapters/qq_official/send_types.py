@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .lease import LeaseToken
+from ...platform_delivery.lease import LeaseToken
 
 
 @dataclass(frozen=True)

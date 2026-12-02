@@ -2,7 +2,7 @@
 import asyncio
 
 from .model_billing import scoped
-from .adapters.qq_official.lease import LeaseLost
+from .platform_delivery.lease import LeaseLost
 from .execution_control import guarded_wait
 from .billing_context import drain
 from .message_vectors import MessageVectorJobs

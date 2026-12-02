@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 import time
 
 from src.plugins.ai_chat.adapters.qq_official.conversation_control import permitted
-from src.plugins.ai_chat.adapters.qq_official.identity_store import snapshot
-from src.plugins.ai_chat.adapters.qq_official.lease import LeaseLost, assert_epoch
+from src.plugins.ai_chat.platform_delivery.identity_store import snapshot
+from src.plugins.ai_chat.platform_delivery.lease import LeaseLost, assert_epoch
 from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
 from src.plugins.ai_chat.execution_control import LeaseLost as ToolLeaseLost
 from src.plugins.ai_chat.message_ir import MessageBody

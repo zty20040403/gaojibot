@@ -20,7 +20,7 @@ from ...prompt_context import quote_evidence
 from ...tools.background import search_handoff
 from ...platform_types import ActorKey, EndpointKey, InboundMessage
 from .job_actions import JobFileActions, receipt_details, receipt_summary
-from .lease import assert_epoch
+from ...platform_delivery.lease import assert_epoch
 from ...conversation_keys import account_job_kind
 
 

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.plugins.ai_chat.adapters.qq_official.conversation_control import change
-from src.plugins.ai_chat.adapters.qq_official.lease import LeaseLost
+from src.plugins.ai_chat.platform_delivery.lease import LeaseLost
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.message_ir import CardNode,MediaNode,MessageBody,TextNode,body_to_json
 from src.plugins.ai_chat.message_vectors import MessageVectorJobs

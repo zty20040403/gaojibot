@@ -1,17 +1,15 @@
 """Official QQ gateway reception, deduplication, admission, and single-pass ledger write."""
 from __future__ import annotations
 
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import re
 import secrets
-import threading
 import time
 import unicodedata
 
-from src.bot_storage import StoreCursor, open_store_connection
+from src.bot_storage import StoreCursor
 from src.plugins.ai_chat.conversation_scope import ConversationScope
 from src.plugins.ai_chat.image_captions import ingest_captions
 from src.plugins.ai_chat.ledger import MessageLedger
@@ -26,12 +24,9 @@ from .binding import BindingCommand, BindingContext, BindingDecision, BindingRed
 from .codec import DecodedMessage, RejectedMessage, decode_message
 from .conversation_control import ingest as ingest_control
 from .input_normalization import normalize_input, retired_approval_input
-from .lease import LeaseToken, advisory_key_for, assert_epoch
-from .proactive_ingress import record_group_activity
-
-
-class IngressError(RuntimeError):
-    """Fixed transport/invariant diagnostic; never contains payload or identity."""
+from ...platform_delivery.lease import LeaseToken, assert_epoch
+from ...platform_delivery.store import AccountEndpointStore, IngressError
+from ...platform_delivery.attention import record_group_activity
 
 
 def durable_key(namespace: str, *parts: str) -> str:
@@ -260,7 +255,7 @@ def record_pending_inbox(
     )
 
 
-class OfficialInboxStore:
+class OfficialInboxStore(AccountEndpointStore):
     def __init__(self, database, *, binding: BindingReducer, jobs=None,
                  authority: OwnerAuthority | None = None, private_policy: str = "owner_only",
                  private_allowed_openids: tuple[str, ...] = (), payload_retention_hours: int = 24,
@@ -269,46 +264,14 @@ class OfficialInboxStore:
             raise ValueError("Invalid official private admission policy")
         if not 1 <= payload_retention_hours <= 168:
             raise ValueError("Invalid official inbox retention")
-        self.database = database
-        self.path, self._connection = open_store_connection(database)
+        super().__init__(database, clock=clock, epoch_guard=epoch_guard)
         self.binding = binding
         self.authority = authority or binding.authority
         self.private_policy = private_policy
         self.private_allowed_openids = frozenset(private_allowed_openids)
         self.payload_retention_seconds = payload_retention_hours * 3600
         self.ledger = ledger
-        self.clock, self.epoch_guard = clock, epoch_guard
-        self._lock = threading.RLock()
         self.source_authority = None
-
-    def close(self):
-        with self._lock:
-            self._connection.close()
-
-    @contextmanager
-    def transaction(self):
-        with self._lock:
-            cursor = self._connection.cursor()
-            try:
-                cursor.execute("BEGIN")
-                yield cursor
-            except BaseException:
-                self._connection.rollback()
-                raise
-            else:
-                self._connection.commit()
-            finally:
-                cursor.close()
-
-    def ensure_account(self, account: AccountKey):
-        if account.platform != "qq-official" or len(account.key.encode()) > 512:
-            raise ValueError("Invalid official account configuration")
-        now = int(self.clock())
-        with self.transaction() as cursor:
-            cursor.execute("""INSERT INTO qq_official_accounts
-                (account_key,enabled,gateway_state,created_at,updated_at)
-                VALUES (?,TRUE,'idle',?,?) ON CONFLICT(account_key) DO NOTHING""",
-                (account.key, now, now))
 
     def apply_configuration(self, token):
         if token.account_key != self.authority.account.key:
@@ -365,17 +328,6 @@ class OfficialInboxStore:
             self.epoch_guard(cursor, token, for_update=True)
             cursor.execute("""UPDATE qq_official_accounts SET gateway_state='paused',pause_reason=?,updated_at=?
                 WHERE account_key=?""", (reason, int(self.clock()), token.account_key))
-
-    def unpause(self, account):
-        with self.transaction() as cursor:
-            # A lost session can leave stale holder columns. The advisory lock proves no live owner exists.
-            locked = cursor.execute('SELECT pg_try_advisory_xact_lock(?)', (advisory_key_for(account),)).fetchone()[0]
-            if not locked:
-                return False
-            cursor.execute("""UPDATE qq_official_accounts SET gateway_state='idle',pause_reason=NULL,
-                holder_id=NULL,lock_backend_pid=NULL,config_revision=config_revision+1,updated_at=?
-                WHERE account_key=? AND enabled=TRUE""", (int(self.clock()), account.key))
-            return cursor.rowcount == 1
 
     def accept(self, frame: dict, *, token, session_id: str, received_at: int | None = None,
                ledger: MessageLedger | None = None) -> Acceptance:
@@ -468,16 +420,6 @@ class OfficialInboxStore:
             cursor.execute("""UPDATE qq_official_accounts SET session_id=?,durable_seq=?,gateway_state='active',updated_at=?
                 WHERE account_key=?""", (session_id, seq, now, account.key))
             return result
-
-    def _endpoint(self, cursor, endpoint: EndpointKey, now: int):
-        cursor.execute("""INSERT INTO qq_official_endpoints
-            (endpoint_key,account_key,kind,native_conversation_id,canonical_scope_key,membership_state,created_at,updated_at)
-            VALUES (?,?,?,?,?,'present',?,?) ON CONFLICT(endpoint_key) DO NOTHING""",
-            (endpoint.key, endpoint.account.key, endpoint.kind, endpoint.native_conversation_id, endpoint.scope.key, now, now))
-        row = cursor.execute("SELECT * FROM qq_official_endpoints WHERE endpoint_key=? FOR UPDATE", (endpoint.key,)).fetchone()
-        if row["account_key"] != endpoint.account.key or row["kind"] != endpoint.kind or row["native_conversation_id"] != endpoint.native_conversation_id:
-            raise IngressError("Official endpoint identity conflict")
-        return row
 
     @staticmethod
     def _aliases(account, endpoint, event_id, native_id):
@@ -579,16 +521,8 @@ class OfficialInboxStore:
         )
         if duplicate is not None:
             return duplicate
-        if isinstance(decoded, DecodedMessage) and endpoint_row["membership_state"] != "present":
-            if endpoint_row["membership_state"] == "absent":
-                cursor.execute("""UPDATE qq_official_endpoints SET generation=generation+1,route_epoch=route_epoch+1,
-                    capability_revision=capability_revision+1,proactive_state='unknown',updated_at=? WHERE endpoint_key=?""",
-                    (now, endpoint.key))
-                self._retire_evidence(cursor, account.key, now, endpoint_key=endpoint.key)
-            cursor.execute("UPDATE qq_official_endpoints SET membership_state='present',updated_at=? WHERE endpoint_key=?",
-                           (now, endpoint.key))
-            endpoint_row = cursor.execute("SELECT * FROM qq_official_endpoints WHERE endpoint_key=?",
-                                          (endpoint.key,)).fetchone()
+        if isinstance(decoded, DecodedMessage):
+            endpoint_row = self.restore_membership(cursor, endpoint, endpoint_row, now, self._rejoin_endpoint)
         native_admission = None
         if isinstance(decoded, DecodedMessage) and self.source_authority is not None:
             from ...execution_control import MigrationDenied
@@ -681,17 +615,11 @@ class OfficialInboxStore:
             return duplicate
         if dispatch.event_type in {"GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT"}:
             removed = dispatch.event_type == "GROUP_DEL_ROBOT"
-            desired_membership = "absent" if removed else "present"
-            if row["membership_state"] == desired_membership:
+            if not self.change_membership(cursor, endpoint, row, now, removed, self._transition_endpoint):
                 inbox_id = self._insert(cursor, account, dispatch.event_type, now, endpoint=endpoint, endpoint_row=row,
                                         event_id=dispatch.event_id, status="processed", reason="lifecycle_no_change")
                 self._save_aliases(cursor, account, aliases, inbox_id, now)
                 return Acceptance("control", inbox_id, "lifecycle_no_change")
-            binding_state = "revoked" if removed or row["binding_state"] != "unbound" else "unbound"
-            cursor.execute("""UPDATE qq_official_endpoints SET generation=generation+1,route_epoch=route_epoch+1,
-                capability_revision=capability_revision+1,binding_state=?,membership_state=?,proactive_state='unknown',updated_at=?
-                WHERE endpoint_key=?""", (binding_state, "absent" if removed else "present", now, endpoint.key))
-            self._retire_evidence(cursor, account.key, now, endpoint_key=endpoint.key)
         elif dispatch.event_type.endswith("_MSG_REJECT"):
             cursor.execute("""UPDATE qq_official_endpoints SET proactive_state='denied',proactive_probe_attempt_id=NULL,proactive_probe_at=NULL,
                 updated_at=? WHERE endpoint_key=?""", (now, endpoint.key))
@@ -703,6 +631,18 @@ class OfficialInboxStore:
                                 status="processed", reason="lifecycle_control")
         self._save_aliases(cursor, account, aliases, inbox_id, now)
         return Acceptance("control", inbox_id, "lifecycle_control")
+
+    def _rejoin_endpoint(self, cursor, endpoint, now):
+        cursor.execute("""UPDATE qq_official_endpoints SET generation=generation+1,route_epoch=route_epoch+1,
+                    capability_revision=capability_revision+1,proactive_state='unknown',updated_at=? WHERE endpoint_key=?""",
+                    (now, endpoint.key))
+        self._retire_evidence(cursor, endpoint.account.key, now, endpoint_key=endpoint.key)
+
+    def _transition_endpoint(self, cursor, endpoint, binding_state, membership_state, now):
+        cursor.execute("""UPDATE qq_official_endpoints SET generation=generation+1,route_epoch=route_epoch+1,
+                capability_revision=capability_revision+1,binding_state=?,membership_state=?,proactive_state='unknown',updated_at=?
+                WHERE endpoint_key=?""", (binding_state, membership_state, now, endpoint.key))
+        self._retire_evidence(cursor, endpoint.account.key, now, endpoint_key=endpoint.key)
 
     def purge_terminal_payloads(self, token, *, now: int | None = None) -> int:
         timestamp = int(self.clock()) if now is None else now

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from time import monotonic, sleep
 
 from tests.qq_official_outbox_fixture import OutboxFixture
-from src.plugins.ai_chat.adapters.qq_official.lease import LeaseLost
+from src.plugins.ai_chat.platform_delivery.lease import LeaseLost
 from src.plugins.ai_chat.adapters.qq_official.vm_sessions import VMSessions, fingerprint
 from src.plugins.ai_chat.platform_types import AccountKey, EndpointKey
 

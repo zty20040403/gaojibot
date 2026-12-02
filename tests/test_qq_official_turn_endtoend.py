@@ -269,7 +269,7 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
         with patch('src.plugins.ai_chat.application.shared_proactive.ask_deepseek_json',
                    side_effect=lambda *args, **kwargs: next(verdicts)) as model, \
                 patch('src.plugins.ai_chat.agent_loop._create_completion', new=main_completion), \
-                patch('src.plugins.ai_chat.adapters.qq_official.proactive_ingress.HOT_LOOK_SECONDS',1):
+                patch('src.plugins.ai_chat.platform_delivery.attention.HOT_LOOK_SECONDS',1):
             async with verified_ready_platform() as fake:
                 runtime=self.runtime(loaded=runtime_fixture.loaded_config(fake.app_id,base=fake.base_url),
                     application=app,ledger=app.message_ledger,journal=app.turn_journal,
@@ -321,7 +321,7 @@ class OfficialTurnEndToEndTests(OfficialTurnFixture, unittest.IsolatedAsyncioTes
         with patch('src.plugins.ai_chat.application.shared_proactive.ask_deepseek_json',
                    return_value={'action':'speak','reason':'TEST reason'}) as classifier, \
                 patch('src.plugins.ai_chat.agent_loop._create_completion',new=main_completion), \
-                patch('src.plugins.ai_chat.adapters.qq_official.proactive_ingress.HOT_LOOK_SECONDS',0):
+                patch('src.plugins.ai_chat.platform_delivery.attention.HOT_LOOK_SECONDS',0):
             async with verified_ready_platform() as fake:
                 runtime=self.runtime(loaded=runtime_fixture.loaded_config(fake.app_id,base=fake.base_url),
                     application=app,ledger=app.message_ledger,journal=app.turn_journal,

@@ -22,9 +22,9 @@ from ...tools.history import HANDLERS as HISTORY_HANDLERS
 from ...tools.sources import HANDLERS as SOURCE_HANDLERS
 from ...tools.state import ToolContext, TurnState
 from .file_upload import FileUploadError
-from .identity_store import snapshot
+from ...platform_delivery.identity_store import snapshot
 from ...media.image_formats import ImageFormatError, artifact_filename, detect_image
-from .lease import assert_epoch
+from ...platform_delivery.lease import assert_epoch
 from .plans import enqueue_plan
 from .renderer import render_plan
 from ...delivery_types import OutboxInvariantError, digest, stable_json

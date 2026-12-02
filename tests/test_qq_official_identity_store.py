@@ -9,7 +9,8 @@ from unittest.mock import Mock
 import psycopg
 
 from src.plugins.ai_chat.adapters.qq_official import identity_store
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease, LeaseLost
+from src.plugins.ai_chat.platform_delivery.identity_store import snapshot
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease, LeaseLost
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey
 from tests.postgres_fixture import postgres_for_test
 
@@ -72,7 +73,7 @@ class IdentityStoreTests(unittest.TestCase):
 
     def snapshot(self, account=None):
         with self.tx() as cursor:
-            return identity_store.snapshot(cursor, account or self.account)
+            return snapshot(cursor, account or self.account)
 
     def test_unknown_and_missing_snapshots_are_read_only(self):
         before = self.row()
@@ -122,7 +123,7 @@ class IdentityStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "TEST rollback"):
             with self.tx() as cursor:
                 identity_store.observe_ready(cursor, self.token, ready(), NOW)
-                self.assertIsNotNone(identity_store.snapshot(cursor, self.account))
+                self.assertIsNotNone(snapshot(cursor, self.account))
                 self.assertIsNone(self.snapshot())  # no internal commit
                 raise RuntimeError("TEST rollback")
         self.assertIsNone(self.snapshot())

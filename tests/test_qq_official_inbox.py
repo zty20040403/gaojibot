@@ -10,8 +10,9 @@ from unittest.mock import patch
 
 from src.plugins.ai_chat.adapters.qq_official.authority import OwnerAuthority
 from src.plugins.ai_chat.adapters.qq_official.binding import BindingContext, BindingReducer
-from src.plugins.ai_chat.adapters.qq_official.inbox import IngressError, OfficialInboxStore, record_pending_inbox
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease, assert_epoch
+from src.plugins.ai_chat.adapters.qq_official.inbox import OfficialInboxStore, record_pending_inbox
+from src.plugins.ai_chat.platform_delivery.store import IngressError
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease, assert_epoch
 from src.plugins.ai_chat.conversation_keys import account_job_kind
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey

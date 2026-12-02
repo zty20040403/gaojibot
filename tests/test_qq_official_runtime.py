@@ -15,7 +15,7 @@ import psycopg
 from src.plugins.ai_chat.adapters.qq_official.config import LoadedOfficialConfig, OfficialConfig
 from src.bot_storage import DatabaseError
 from src.plugins.ai_chat.adapters.qq_official.inbox import OfficialInboxStore
-from src.plugins.ai_chat.adapters.qq_official.lease import DedicatedAccountLease, LeaseLost, advisory_key_for
+from src.plugins.ai_chat.platform_delivery.lease import DedicatedAccountLease, LeaseLost, advisory_key_for
 from src.plugins.ai_chat.adapters.qq_official import runtime as runtime_module
 from src.plugins.ai_chat.adapters.qq_official.runtime import OfficialRuntime
 from src.plugins.ai_chat.conversation_scope import ConversationScope
