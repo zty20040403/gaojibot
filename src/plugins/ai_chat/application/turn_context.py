@@ -8,6 +8,9 @@ from ..status_line import compute_status_line
 from ..timeline import estimate_tokens, render_line
 
 
+BOT_DISPLAY_SUFFIX = "（机器人）"
+
+
 def tail_budget(profile) -> int:
     """High watermark for the raw tail: an eighth of the window, between 8k and 64k tokens."""
     window = getattr(profile, "max_input_tokens", None) or 128_000

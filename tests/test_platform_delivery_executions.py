@@ -1,6 +1,7 @@
 """Adapter callbacks join the shared execution's journal/outbox transaction."""
 import unittest
 
+from src.plugins.ai_chat.platform_delivery import executions
 from tests.qq_official_turn_fixture import ConsumerTests
 
 
@@ -8,6 +9,30 @@ class ExecutionSeamTests(unittest.IsolatedAsyncioTestCase):
     setUp = ConsumerTests.setUp
     asyncSetUp = ConsumerTests.asyncSetUp
     asyncTearDown = ConsumerTests.asyncTearDown
+
+    def test_prepare_source_and_input_callbacks_share_claim_cursor_and_rollback(self):
+        callbacks = []
+
+        def load_input(cursor, **kwargs):
+            callbacks.append(cursor)
+            self.assertIsNone(cursor.execute('SELECT checkpoint_json FROM qq_official_turn_executions').fetchone()['checkpoint_json'])
+            return self.consumer._load_input(cursor, **kwargs)
+
+        def prepare_input(cursor, *args):
+            callbacks.append(cursor)
+            self.assertIsNotNone(cursor.execute('SELECT checkpoint_json FROM qq_official_turn_executions').fetchone()['checkpoint_json'])
+            raise RuntimeError('TEST input preparation failed')
+
+        with self.assertRaisesRegex(RuntimeError, 'TEST input preparation failed'):
+            with self.outbox.deliveries.transaction() as cursor:
+                executions.prepare_execution(cursor, token=self.f.token, inbox_id=self.f.inbox,
+                    batch_ids=(), proactive_reason='', resuming_execution_id=None,
+                    now=self.f.now, max_wait_seconds=self.outbox.max_wait_seconds,
+                    admission=self.f.admission, journal=self.journal, load_input=load_input,
+                    checkpointable=lambda _: True, prepare_input=prepare_input)
+        self.assertEqual(len(callbacks), 2)
+        self.assertIs(callbacks[0], callbacks[1])
+        self.assertEqual(self.f.query('SELECT * FROM qq_official_turn_executions'), [])
 
     async def test_finish_rolls_back_journal_result_and_plan_when_later_media_fails(self):
         decision, inbound, _, _ = await self.calls(self.consumer._prepare, self.f.inbox, (), '', None)

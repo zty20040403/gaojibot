@@ -10,18 +10,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ...application.turn_context import BOT_DISPLAY_SUFFIX
+
 STREAK_LIMIT = 3
 # A human message older than this no longer counts as "someone is talking".
 WINDOW_SECONDS = 600
 _SCAN = 40
-SUFFIX = "（机器人）"
 
 
 def display(decoded: Any) -> str:
     name = (decoded.sender_display or "").strip()
     if not getattr(decoded, "sender_is_bot", False):
         return decoded.sender_display
-    return f"{name}{SUFFIX}" if name else "另一个机器人"
+    return f"{name}{BOT_DISPLAY_SUFFIX}" if name else "另一个机器人"
 
 
 def is_bot_message(row: Any) -> bool:

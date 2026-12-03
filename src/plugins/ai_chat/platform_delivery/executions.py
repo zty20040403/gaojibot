@@ -12,8 +12,10 @@ import json
 import secrets
 import time
 
+from ..conversation_scope import ConversationScope
+from ..message_ir import body_from_json, body_to_json
 from ..execution_control import LeaseLost as ToolLeaseLost
-from ..platform_types import ActorKey, EndpointKey
+from ..platform_types import ActorKey, EndpointKey, InboundMessage
 from ..scope_lease import claim_scope, renew_scope
 from .conversation_control import permitted
 from .lease import assert_epoch
@@ -406,3 +408,92 @@ class ExecutionLifecycle:
                 return outcome
 
         return await self._calls(run)
+
+
+class TurnInputError(RuntimeError):
+    """Fixed diagnostic only."""
+
+
+def load_turn_input(cursor, *, token, handle: ExecutionHandle, now: int, admission, reply_target, from_bot_owner) -> InboundMessage:
+    assert_execution_current(cursor, token=token, handle=handle, now=now, admission=admission)
+    row = cursor.execute("""SELECT m.*,i.event_id,i.received_at,i.trigger_requested
+        FROM messages m JOIN qq_official_inbound_events i ON i.canonical_message_id=m.canonical_message_id
+        WHERE i.inbox_id=? AND i.account_key=? AND i.endpoint_key=? AND m.canonical_message_id=?""",
+        (handle.inbox_id, token.account_key, handle.endpoint.key, handle.canonical_message_id)).fetchone()
+    if row is None:
+        raise TurnInputError("turn_source_unavailable")
+    try:
+        body = body_from_json(row["body_json"])
+        if json.loads(body_to_json(body)) != json.loads(row["body_json"]):
+            raise ValueError
+        scope = ConversationScope.from_key(handle.scope_key)
+    except (TypeError, ValueError):
+        raise TurnInputError("turn_source_body_invalid") from None
+    return InboundMessage(
+        endpoint=handle.endpoint, actor=handle.actor, event_id=row["event_id"],
+        native_message_id=row["native_message_id"], sender_display=row["sender_display"],
+        platform_role="", body=body, mentions_bot=bool(row["trigger_requested"]),
+        reply_to_native_message_id=reply_target(cursor, handle, row),
+        occurred_at=row["occurred_at"], reply_credential=None,
+        canonical_scope=scope if scope != handle.endpoint.scope else None,
+        route_epoch=handle.route_epoch,
+        from_bot_owner=from_bot_owner(cursor, handle),
+    )
+
+
+def fail_execution(cursor, *, token, handle, now, journal, notice):
+    row = cursor.execute("SELECT * FROM qq_official_turn_executions WHERE inbox_id=?",
+                         (handle.inbox_id,)).fetchone()
+    if row is None or row['execution_revision'] != handle.execution_revision or row['account_fencing_epoch'] != token.epoch:
+        return
+    if not permitted(cursor, handle.endpoint, canonical=row["canonical_message_id"],
+                     commands=row["execution_kind"] == "command"):
+        return
+    notice(cursor, row, now)
+    if row["journal_turn_id"] is not None:
+        journal.finish_turn(row["journal_turn_id"], status="crashed", final_text="",
+                            finished_at=now, transaction_cursor=cursor)
+    cursor.execute("UPDATE qq_official_turn_executions SET checkpoint_json=NULL,state='cancelled',reason_code='turn_failed',updated_at=? WHERE execution_id=? AND plan_id IS NULL",
+                   (now, row["execution_id"]))
+
+
+def prepare_execution(cursor, *, token, inbox_id, batch_ids, proactive_reason, resuming_execution_id,
+                      now, max_wait_seconds, admission, journal, load_input, checkpointable, prepare_input):
+    row = cursor.execute("""SELECT i.received_at,i.turn_text,i.turn_text_version,x.deadline_at,x.execution_kind,x.checkpoint_json
+                FROM qq_official_inbound_events i JOIN messages m ON m.canonical_message_id=i.canonical_message_id
+                LEFT JOIN qq_official_turn_executions x ON x.inbox_id=i.inbox_id
+                WHERE i.inbox_id=? AND i.account_key=?""",
+        (inbox_id, token.account_key)).fetchone()
+    if row is None:
+        raise ExecutionError("turn_source_unavailable")
+    if row["turn_text_version"] != 1 or not isinstance(row["turn_text"], str):
+        raise ExecutionError("turn_input_unavailable")
+    text = row["turn_text"]
+    kind = "command" if text.lstrip().startswith(("/", "!")) else "chat"
+    if row["execution_kind"] is not None and row["execution_kind"] != kind:
+        raise ExecutionError("turn_parser_identity_conflict")
+    deadline = row["deadline_at"] or row["received_at"] + max_wait_seconds
+    decision = claim_execution(
+        cursor, token=token, inbox_id=inbox_id, now=now,
+        deadline_at=deadline, admission=admission, execution_kind=kind, resuming_execution_id=resuming_execution_id,
+    )
+    if decision.handle is None:
+        if resuming_execution_id is not None:
+            closed = cursor.execute('''UPDATE qq_official_turn_executions SET state='cancelled',reason_code=?,
+                        updated_at=?,checkpoint_json=NULL WHERE execution_id=? AND account_fencing_epoch<?
+                        AND state IN ('executing','prepared') RETURNING journal_turn_id''',
+                (decision.reason, now, resuming_execution_id, token.epoch)).fetchone()
+            if closed and closed['journal_turn_id'] is not None:
+                journal.finish_turn(closed['journal_turn_id'], status='aborted', finished_at=now, transaction_cursor=cursor)
+        return decision, None, None, None
+    inbound = load_input(cursor, token=token, handle=decision.handle, now=now, admission=admission)
+    checkpoint = None
+    if resuming_execution_id and row['checkpoint_json'] is not None:
+        checkpoint = json.loads(row['checkpoint_json'])
+        batch_ids, proactive_reason = checkpoint['source']
+    elif kind == 'chat' and checkpointable(inbound.endpoint):
+        checkpoint = {'source': [batch_ids, proactive_reason], 'loop': None}
+        cursor.execute('UPDATE qq_official_turn_executions SET checkpoint_json=? WHERE execution_id=?',
+                       (json.dumps(checkpoint, ensure_ascii=False), decision.handle.execution_id))
+    inbound, text = prepare_input(cursor, decision.handle, inbound, text, kind, batch_ids, proactive_reason)
+    return decision, inbound, text, checkpoint

@@ -1,4 +1,4 @@
-"""One official QQ chat turn: model choice, context, tools and the agent loop."""
+"""One platform chat turn: model choice, context, tools and the agent loop."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from src.bot_storage import DatabaseError
 from . import ChatFailure
-from .turn_context import record_loop_event, speaker, turn_window
+from .turn_context import BOT_DISPLAY_SUFFIX, record_loop_event, speaker, turn_window
 from ..execution_control import assert_job_owned
 from ..agent_loop import AgentTrace, ask_deepseek_with_tools, ready_stream_prefix, request_sink
 from ..llm_gateway import LLMConfigError
@@ -47,8 +47,7 @@ def _is_silence(answer) -> bool:
 
 def _must_reply(inbound: InboundMessage, user_text: str) -> bool:
     """Private messages and real @-mentions from people, unless they asked for quiet."""
-    from ..adapters.qq_official.peer_bots import SUFFIX
-    if inbound.sender_display.endswith(SUFFIX):
+    if inbound.sender_display.endswith(BOT_DISPLAY_SUFFIX):
         return False
     direct = inbound.endpoint.kind == "private" or inbound.mentions_bot
     return direct and not _SHUSH.search(user_text or "")
@@ -191,8 +190,6 @@ class PlatformChatService:
         """Prepare a structured text turn for the same context and agent core."""
         if platform.account != inbound.endpoint.account:
             raise ValueError("turn platform does not own inbound endpoint")
-        if inbound.endpoint.account.platform != "qq-official":
-            raise ValueError("structured preparation currently supports qq-official only")
         if inbound.endpoint.kind == "group" and not await self.context.db_call(
             self.scope_enabled, inbound.endpoint.scope,
         ):

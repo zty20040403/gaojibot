@@ -1,19 +1,16 @@
-"""Official turn platform: section streaming, progress, and direct outbox handoff."""
+"""QQ turn rendering, long-reply files, native readiness and recall."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import time
 
-from src.plugins.ai_chat.platform_delivery.identity_store import snapshot
 from ...platform_delivery.executions import ExecutionBinding
-from ...platform_delivery.turn_platform import PlatformBoundaryError, TransportState, TurnReadiness
-from src.plugins.ai_chat.platform_delivery.lease import LeaseLost, assert_epoch
-from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
-from src.plugins.ai_chat.message_ir import MessageBody
-from src.plugins.ai_chat.platform_types import (
-    EffectiveCapabilities, InboundMessage,
-    PlatformFeatures, SendOutcome, SendRequest,
-)
+from ...platform_delivery.turn_platform import PlatformBoundaryError, TurnPlatform
+from ...message_ir import MessageBody
+from ...platform_types import EffectiveCapabilities, InboundMessage, PlatformFeatures
+from .mentions import parse_mention_body
+from .progress import ProgressEmitter
+from .renderer import render_plan
 
 
 @dataclass(frozen=True)
@@ -58,129 +55,37 @@ async def _summary(text: str, summarize) -> str:
     return head[:cut] if cut > 0 else head
 
 
-class OfficialTurnPlatform:
+class OfficialTurnPlatform(TurnPlatform):
     features = PlatformFeatures(markdown=True)
-    stream_enabled = True
-    progress_enabled = True
+    platform_name = "qq-official"
+    delivery_policy = TurnDeliveryPolicy
+    progress_emitter = ProgressEmitter
 
     def __init__(self, inbound: InboundMessage, *, execution: ExecutionBinding,
                  outbox, database_calls, transport_state, sender_wake=None,
                  policy=None, clock=time.time, rest_provider=None, file_provider=None):
-        if not isinstance(inbound, InboundMessage) or not isinstance(execution, ExecutionBinding):
-            raise PlatformBoundaryError("invalid_turn_binding")
-        handle = execution.handle
-        if (inbound.endpoint.account.platform != "qq-official"
-                or inbound.endpoint != handle.endpoint or inbound.actor != handle.actor
-                or inbound.route_epoch != handle.route_epoch or inbound.scope.key != handle.scope_key
-                or inbound.native_message_id != handle.source_native_message_id
-                or execution.token.account_key != handle.endpoint.account.key
-                or handle.result_purpose not in {"final", "background_result"}):
-            raise PlatformBoundaryError("turn_binding_mismatch")
-        self.account, self.endpoint, self.inbound = inbound.endpoint.account, inbound.endpoint, inbound
-        self.execution, self.outbox, self._calls = execution, outbox, database_calls
-        # Uploaded media (stickers) queued by the turn's finish after the reply text.
-        self.pending_media = []
-        self._transport_state, self._clock = transport_state, clock
-        self._sender_wake = sender_wake or (lambda: None)
-        self._rest_provider = rest_provider
-        self._file_provider = file_provider
-        self.policy = policy or TurnDeliveryPolicy()
-        if not isinstance(self.policy, TurnDeliveryPolicy):
-            raise PlatformBoundaryError("invalid_delivery_policy")
-        from .progress import ProgressContext, ProgressEmitter
-        def current_progress(cursor, now):
-            row = execution.current(cursor, now)
-            if row["state"] != "executing":
-                raise PlatformBoundaryError("progress_execution_unavailable")
-            return ProgressContext("execution:" + handle.execution_id, handle.endpoint, handle.actor,
-                handle.scope_key, handle.deadline_at, handle.source_native_message_id, handle.canonical_message_id)
-        self.progress = ProgressEmitter(token=execution.token, outbox=outbox,
-            current=current_progress, database_calls=database_calls, wake=sender_wake,
-            reserve_final_slots=self.policy.max_parts)
+        super().__init__(inbound, execution=execution, outbox=outbox, database_calls=database_calls,
+                         transport_state=transport_state, sender_wake=sender_wake, policy=policy,
+                         clock=clock)
+        self._rest_provider, self._file_provider = rest_provider, file_provider
 
     def logical_key(self):
         return "qq-turn-result:" + self.execution.handle.execution_id
 
-    def _endpoint(self, endpoint):
-        if endpoint != self.endpoint:
-            raise PlatformBoundaryError("endpoint_mismatch")
+    def _native_readiness(self, cursor, route):
+        if route["binding_state"] == "revoked" or (self.endpoint.kind == "group" and route["binding_state"] != "active"):
+            return "binding_unavailable"
+        return None
 
-    def _readiness(self, transport):
-        now = int(self._clock())
-        with self.outbox.deliveries.transaction() as cursor:
-            assert_epoch(cursor, self.execution.token)
-            route = cursor.execute("SELECT * FROM qq_official_endpoints WHERE account_key=? AND endpoint_key=? FOR UPDATE",
-                                   (self.account.key, self.endpoint.key)).fetchone()
-            if route is None:
-                return TurnReadiness("endpoint_unavailable")
-            handle = self.execution.handle
-            if route["generation"] != handle.endpoint_generation or route["route_epoch"] != handle.route_epoch:
-                return TurnReadiness("route_changed")
-            if route["membership_state"] != "present":
-                return TurnReadiness("membership_unavailable")
-            if route["binding_state"] == "revoked" or (self.endpoint.kind == "group" and route["binding_state"] != "active"):
-                return TurnReadiness("binding_unavailable")
-            if not self.execution.admission(cursor, self.endpoint, self.inbound.actor):
-                return TurnReadiness("actor_not_admitted")
-            current = self.execution.current(cursor, now)
-            if current["state"] not in {"prepared", "executing", "handed_off"}:
-                return TurnReadiness("execution_unavailable")
-            if now >= handle.deadline_at:
-                return TurnReadiness("execution_expired")
-            if transport.credentials_ready is not True:
-                return TurnReadiness("credentials_unavailable")
-            if transport.authenticated is not True:
-                return TurnReadiness("transport_not_authenticated")
-            if snapshot(cursor, self.account) is None:
-                return TurnReadiness("bot_identity_unverified")
-            condition = "passive_candidate" if route["proactive_state"] == "denied" else "proactive_candidate"
-            return TurnReadiness(None, condition)
-
-    async def readiness(self, endpoint):
-        self._endpoint(endpoint)
-        try:
-            transport = self._transport_state()
-        except Exception:
-            return TurnReadiness("transport_unavailable")
-        if not isinstance(transport, TransportState) or transport.account != self.account:
-            return TurnReadiness("transport_account_mismatch")
-        try:
-            return await self._calls(self._readiness, transport)
-        except LeaseLost:
-            return TurnReadiness("account_lease_unavailable")
-        except Exception:
-            return TurnReadiness("execution_or_storage_unavailable")
-
-    async def ready(self, endpoint):
-        return (await self.readiness(endpoint)).blocker
+    def _delivery_condition(self, route):
+        return "passive_candidate" if route["proactive_state"] == "denied" else "proactive_candidate"
 
     async def effective_capabilities(self, endpoint):
         self._endpoint(endpoint)
         return EffectiveCapabilities(self.endpoint, 0, {})
 
-    def enqueue_reply(self, cursor, body: MessageBody, *, now: int, turn_id: int | None = None) -> str:
-        handle = self.execution.handle
-        current = self.execution.current(cursor, now)
-        if current["state"] == "handed_off":
-            if current["plan_id"] is None:
-                raise PlatformBoundaryError("silent_execution_has_no_send")
-            return str(current["plan_id"])
-        if now >= handle.deadline_at:
-            raise PlatformBoundaryError("delivery_expired")
-        rendered = self._render(cursor, body)
-        if rendered.status != "ready":
-            raise PlatformBoundaryError("needs_attachment")
-        ref = self.outbox.enqueue(
-            self.execution.token, rendered=rendered, requester=handle.actor,
-            logical_key=self.logical_key(), source_scope_key=handle.scope_key,
-            source_canonical_message_id=handle.canonical_message_id,
-            turn_id=turn_id if turn_id is not None else current["journal_turn_id"],
-            expires_at=handle.deadline_at, purpose=handle.result_purpose,
-            source_native_message_id=self.inbound.native_message_id, transaction_cursor=cursor,
-        )
-        cursor.execute("UPDATE qq_official_turn_executions SET checkpoint_json=NULL,state='handed_off',plan_id=?,handed_off_at=?,updated_at=? WHERE execution_id=?",
-                       (ref.plan_id, now, now, handle.execution_id))
-        return ref.plan_id
+    def _parse_reply(self, cursor, text):
+        return parse_mention_body(cursor, self.endpoint, text)
 
     def _render(self, cursor, body: MessageBody):
         return render_plan(
@@ -192,28 +97,20 @@ class OfficialTurnPlatform:
             math_mode="dollar_delimiters",
         )
 
-    async def fit_reply(self, text: str, summarize=None) -> str:
-        """A reply longer than one passive answer allows goes out as a summary, with the
-        whole text following as a Markdown file (queued after the text, like a sticker)."""
+    def _render_fragment(self, cursor, body):
+        return render_plan(body, self.endpoint,
+            markdown=self.policy.markdown, max_chars=self.policy.max_chars,
+            max_parts=16, max_bytes=self.policy.max_bytes,
+            allowed_mentions=self.outbox.mention_authority(cursor, self.endpoint),
+            paragraphs=True, math_mode="dollar_delimiters")
+
+    async def _long_reply(self, text, summarize, found):
         from .file_upload import FileUploadError
-        from .mentions import parse_mention_body
 
-        def meta():
-            from ...platform_delivery.conversation_control import state
-            now = int(self._clock())
-            with self.outbox.deliveries.transaction() as cursor:
-                if self._render(cursor, parse_mention_body(cursor, self.endpoint, text)).status == "ready":
-                    return None
-                row = self.execution.current(cursor, now)
-                return row["deadline_at"], row["journal_turn_id"], state(cursor, self.endpoint)["stop_generation"]
-
-        found = await self._calls(meta)
-        if found is None:
-            return text
         head = await _summary(text, summarize)
         files = self._file_provider() if self._file_provider is not None else None
         if files is None:
-            return head + "\n（回答太长，后面的发不出来；让我分几次说或者写成文件。）"
+            return head + "\n（回答太长，后面的发不出来；让我分几次说或者写成文件。）", None
         deadline_at, turn_id, generation = found
         handle = self.execution.handle
         try:
@@ -226,64 +123,8 @@ class OfficialTurnPlatform:
                 turn_id=turn_id, source_generation=generation, defer=True,
             )
         except FileUploadError:
-            return head + "\n（回答太长，完整内容的文件也没发出去；让我分几次说。）"
-        self.pending_media.append(enqueue)
-        return head + f"\n（回答太长，完整内容在文件「{OVERFLOW_FILENAME}」里。）"
-
-    def _enqueue_fragment(self, text, index):
-        from .mentions import parse_mention_body
-        now = int(self._clock())
-        handle = self.execution.handle
-        with self.outbox.deliveries.transaction() as cursor:
-            current = self.execution.current(cursor, now)
-            rendered = render_plan(parse_mention_body(cursor, self.endpoint, text), self.endpoint,
-                markdown=self.policy.markdown, max_chars=self.policy.max_chars,
-                max_parts=16, max_bytes=self.policy.max_bytes,
-                allowed_mentions=self.outbox.mention_authority(cursor, self.endpoint),
-                paragraphs=True, math_mode="dollar_delimiters")
-            self.outbox.enqueue(self.execution.token, rendered=rendered, requester=handle.actor,
-                logical_key=f"{self.logical_key()}:stream:{index}",
-                source_scope_key=handle.scope_key, source_native_message_id=self.inbound.native_message_id,
-                source_canonical_message_id=handle.canonical_message_id, turn_id=current["journal_turn_id"],
-                expires_at=handle.deadline_at, purpose=handle.result_purpose, transaction_cursor=cursor)
-
-    async def send_fragment(self, text, index):
-        await self._calls(self._enqueue_fragment, text, index)
-        self._sender_wake()
-
-    def wake(self):
-        try:
-            self._sender_wake()
-        except Exception:
-            pass
-
-    async def send(self, request):
-        if not isinstance(request, SendRequest):
-            return SendOutcome("failed", reason="invalid_send_request")
-        self._endpoint(request.endpoint)
-        if (request.actor != self.inbound.actor or request.route_epoch != self.execution.handle.route_epoch
-                or request.delivery_id != self.logical_key() or request.fragment_id
-                or request.reply_to_native_message_id not in {None, self.inbound.native_message_id}):
-            return SendOutcome("failed", reason="request_identity_mismatch")
-        try:
-            def run():
-                now = int(self._clock())
-                with self.outbox.deliveries.transaction() as cursor:
-                    plan_id = self.enqueue_reply(cursor, request.body, now=now)
-                    rows = cursor.execute("SELECT delivery_id FROM deliveries WHERE plan_id=? ORDER BY part_index",
-                                          (plan_id,)).fetchall()
-                    return SendOutcome("pending", receipt={"plan_id": plan_id,
-                        "delivery_ids": tuple(row["delivery_id"] for row in rows)}, reason="delivery_pending")
-            outcome = await self._calls(run)
-        except PlatformBoundaryError as exc:
-            reason = str(exc) if str(exc) in {"needs_attachment", "delivery_expired"} else "frozen_delivery_rejected"
-            return SendOutcome("failed", reason=reason)
-        except LeaseLost:
-            return SendOutcome("failed", reason="account_lease_unavailable")
-        except Exception:
-            return SendOutcome("failed", reason="execution_or_storage_unavailable")
-        self.wake()
-        return outcome
+            return head + "\n（回答太长，完整内容的文件也没发出去；让我分几次说。）", None
+        return head + f"\n（回答太长，完整内容在文件「{OVERFLOW_FILENAME}」里。）", enqueue
 
     async def recall(self, endpoint, native_message_id):
         self._endpoint(endpoint)
