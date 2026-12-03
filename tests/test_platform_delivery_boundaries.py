@@ -11,7 +11,7 @@ class DeliveryBoundaryTests(unittest.TestCase):
     def test_shared_package_does_not_import_qq_adapter(self):
         root = Path(__file__).resolve().parents[1]
         package = root / 'src' / 'plugins' / 'ai_chat' / 'platform_delivery'
-        files = sorted(package.rglob('*.py'))
+        files = [*sorted(package.rglob('*.py')), package.parent / 'delivery.py']
         self.assertTrue(files)
         forbidden = 'src.plugins.ai_chat.adapters.qq_official'
         for path in files:
