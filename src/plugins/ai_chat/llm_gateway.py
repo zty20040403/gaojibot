@@ -86,6 +86,9 @@ class LLMEmptyResponseError(LLMError):
     pass
 
 
+PROVIDER_AUTH_ATTEMPTS = 3
+
+
 class LLMFailureKind(str, Enum):
     NETWORK = "network"
     RATE_LIMIT = "rate_limit"
@@ -736,6 +739,7 @@ class LLMGateway:
     ) -> CompletionResult:
         candidates = self._completion_candidates(profile, kwargs)
         attempted = 0
+        auth_failures: dict[str, int] = {}
         last_error: BaseException | None = None
         outcomes: list[dict[str, Any]] = []
 
@@ -777,6 +781,10 @@ class LLMGateway:
                     if generation != self._ready_generation:
                         self.health.readiness_recovered(candidate.name)
                         self._ready_generation = generation
+            # A rejected account fails every model it serves; try a few, then move on.
+            if auth_failures.get(candidate.provider_identity, 0) >= PROVIDER_AUTH_ATTEMPTS:
+                outcomes.append({"profile": candidate.name, "status": "skipped", "reason_code": "provider_auth_failed", "reason": "该服务商鉴权已连续失败，改用其他服务商"})
+                continue
             if not self.health.acquire(
                 candidate.name,
                 circuit_breaker_enabled=candidate.circuit_breaker_enabled,
@@ -884,6 +892,8 @@ class LLMGateway:
                     duration=time.monotonic() - request_started,
                 )
                 self.health.record_failure(candidate.name, failure, exc)
+                if failure.kind is LLMFailureKind.AUTH:
+                    auth_failures[candidate.provider_identity] = auth_failures.get(candidate.provider_identity, 0) + 1
                 last_error = exc
                 _logger.warning(
                     "Model profile %s failed (%s); fallback=%s; detail=%s",
@@ -1179,7 +1189,8 @@ def classify_llm_failure(exc: BaseException) -> ClassifiedFailure:
                 LLMFailureKind.INVALID_REQUEST,
                 retryable=False,
             )
-        if status in {409, 425}:
+        # 503: the provider did not take the request (e.g. an empty account pool).
+        if status in {409, 425, 503}:
             return ClassifiedFailure(LLMFailureKind.PROVIDER, retryable=True)
         return ClassifiedFailure(LLMFailureKind.PROVIDER, retryable=False)
     return ClassifiedFailure(LLMFailureKind.PROVIDER, retryable=False)

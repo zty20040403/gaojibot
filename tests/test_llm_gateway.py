@@ -553,6 +553,45 @@ class LLMGatewayTests(unittest.IsolatedAsyncioTestCase):
             ["primary"],
         )
 
+    async def test_rejected_account_tries_three_models_then_another_provider(self) -> None:
+        profiles = {name: profile(name, provider="banned") for name in ("primary", "b1", "b2", "b3", "b4")}
+        profiles["other"] = profile("other", provider="other")
+        catalog = ModelCatalog(profiles, default_profile="primary")
+
+        class BannedProvider(RecordingProvider):
+            async def create_completion(self, selected, **kwargs):
+                self.calls.append((selected, kwargs))
+                if selected.provider == "banned":
+                    raise LLMProviderError(selected.provider, 403, "TEST_ACCOUNT_DISABLED")
+                return selected.name
+
+        provider = BannedProvider()
+        gateway = LLMGateway({"openai-chat": provider}, catalog=catalog)
+
+        result = await gateway.create_completion_with_profile(profiles["primary"], messages=[])
+
+        self.assertEqual(result.response, "other")
+        self.assertEqual([item[0].name for item in provider.calls], ["primary", "b1", "b2", "other"])
+
+    async def test_unavailable_provider_falls_back(self) -> None:
+        primary = profile("primary", provider="empty-pool")
+        backup = profile("backup", provider="other")
+        catalog = ModelCatalog({primary.name: primary, backup.name: backup}, default_profile=primary.name)
+
+        class EmptyPoolProvider(RecordingProvider):
+            async def create_completion(self, selected, **kwargs):
+                self.calls.append((selected, kwargs))
+                if selected.name == "primary":
+                    raise LLMProviderError(selected.provider, 503, "TEST_NO_ACCOUNT")
+                return selected.name
+
+        provider = EmptyPoolProvider()
+        gateway = LLMGateway({"openai-chat": provider}, catalog=catalog)
+
+        result = await gateway.create_completion_with_profile(primary, messages=[])
+
+        self.assertEqual(result.response, "backup")
+
     async def test_concurrent_requests_keep_their_own_profiles(self) -> None:
         first = profile("first")
         second = profile(
