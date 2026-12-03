@@ -156,7 +156,7 @@ class PlatformChatService:
     def __init__(
         self, app, *, scope_enabled=None,
         registry_factory=neutral_registry_for, llm=ask_deepseek_with_tools,
-        generation_factory=None, media_factory=None, billing_factory=None,
+        generation_factory=None, media_factory=None, billing_factory=None, notes="",
     ) -> None:
         self.context = app
         # Neutral handlers need only the explicit app port. Missing legacy
@@ -168,6 +168,7 @@ class PlatformChatService:
         self.generation_factory = generation_factory
         self.media_factory = media_factory
         self.billing_factory = billing_factory
+        self.notes = notes
 
     async def _call_model(self,inbound,platform,turn_id,*args,**kwargs):
         with self.billing_factory(inbound,platform,turn_id) if self.billing_factory is not None else nullcontext():
@@ -317,6 +318,7 @@ class PlatformChatService:
                     custom_persona or self.context.settings.system_prompt,
                     skill_index,
                     self.context.settings.style_examples,
+                    notes=self.notes,
                 )
                 answer = await self._call_model(
                     inbound, platform, journal_turn_id, user_text, tools, execute_tool,

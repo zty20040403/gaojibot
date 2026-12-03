@@ -16,6 +16,7 @@ from ...tools.background import DEFINITIONS
 from ...tools.state import ToolContext, TurnState
 from ...model_billing import scoped
 from .job_actions import receipt_details, receipt_summary
+from .notes import NOTES
 from .renderer import render_plan
 
 
@@ -66,7 +67,7 @@ async def _present(service, row, *, question=None):
         with scoped(app,inbound.endpoint,'background_agent',inbound.actor,background_job_id=row['job_id'],
                 current=lambda:service.calls(current)):
             answer = await ask_deepseek_with_tools(prompt, tools, execute, profile=profile, trace=trace,
-                group_context=history, memory_context=memory, system_prompt=system_prompt(app.settings.system_prompt, examples=app.settings.style_examples),
+                group_context=history, memory_context=memory, system_prompt=system_prompt(app.settings.system_prompt, examples=app.settings.style_examples, notes=NOTES),
                 tool_catalog=ToolCatalog(tools, ignore_unknown_fields=True),
                 max_tool_rounds=24, max_total_calls=80, max_calls_per_round=24)
         if not answer or not answer.strip():
@@ -202,7 +203,7 @@ async def present_wake(service, endpoint, text: str, *, unit: str = ''):
                 trace=trace,
                 group_context=history,
                 memory_context=memory,
-                system_prompt=system_prompt(custom_persona or app.settings.system_prompt, examples=app.settings.style_examples),
+                system_prompt=system_prompt(custom_persona or app.settings.system_prompt, examples=app.settings.style_examples, notes=NOTES),
                 tool_catalog=ToolCatalog(
                     tools,
                     ignore_unknown_fields=True,

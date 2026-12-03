@@ -783,7 +783,8 @@ def build_turn_consumer(runtime, token, app):
                              else row["binding_state"] != "revoked"))
 
     from ...model_billing import foreground
-    service_options = {"scope_enabled": scope_enabled, "billing_factory": foreground(runtime, app)}
+    from .notes import NOTES
+    service_options = {"scope_enabled": scope_enabled, "billing_factory": foreground(runtime, app), "notes": NOTES}
     media = getattr(runtime, "media_service", None)
     if media is not None:
         service_options["media_factory"] = media.foreground
