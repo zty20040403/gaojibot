@@ -219,6 +219,24 @@ class GatewayUnitTests(unittest.IsolatedAsyncioTestCase):
         await gateway.run(callback)
         self.assertFalse(gateway.message_gap)
 
+    async def test_repeated_resumed_keeps_session(self):
+        resumed = {"op": 0, "t": "RESUMED", "s": 109, "d": {}}
+        socket = ScriptSocket([HELLO, resumed, dict(resumed),
+                               {"op": 0, "t": "GROUP_AT_MESSAGE_CREATE", "s": 110, "d": {}}])
+        clock, checkpoints = FastClock(), []
+        async def save(value):
+            checkpoints.append(value.seq)
+        gateway = GatewayConnection(StubRest(), checkpoint=GatewayCheckpoint("TEST_SESSION", 108),
+                                    on_checkpoint=save, connector=connector_for([socket]),
+                                    clock=clock, sleep=clock.sleep, max_reconnects=0)
+        async def callback(frame):
+            self.assertEqual(frame["s"], 110)
+            await gateway.stop()
+        await gateway.run(callback)
+        self.assertEqual(checkpoints, [109, 109, 110])
+        self.assertEqual(socket.sent[0]["op"], 6)
+        self.assertEqual(len([m for m in socket.sent if m.get("op") == 6]), 1)
+
     async def test_stable_session_resumes_immediately_then_backs_off(self):
         clock = FastClock()
         class StableSocket(ScriptSocket):

@@ -366,7 +366,8 @@ class GatewayConnection:
             self._observed_seq = None
         elif self._session_id is None:
             raise GatewayError("dispatch before READY")
-        elif event == "RESUMED" and self.state != "resuming":
+        elif event == "RESUMED" and self.state not in ("resuming", "ready"):
+            # Tencent can acknowledge one Resume twice; a repeat only moves the checkpoint.
             raise GatewayError("unexpected RESUMED for current session")
         # A duplicate is still handed to the durable inbox, which owns dedup.
         previous = self.checkpoint.seq if self.checkpoint else None
@@ -390,7 +391,7 @@ class GatewayConnection:
             # (observed 108 -> 141); they cannot be fetched again.
             self.message_gap_at = self.clock()
             logger.warning("QQ gateway resume skipped events: count=%s", missing)
-        if event in ("READY", "RESUMED"):
+        if event in ("READY", "RESUMED") and self.state != "ready":
             self.state, self.reason = "ready", "connected"
             self._ready_at = self.clock()
             self._established.set()
