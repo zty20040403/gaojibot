@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from starlette.exceptions import HTTPException
 
 from ...job_gateway import RequestScope
-from .conversation_control import permitted, state
+from ...platform_delivery.conversation_control import permitted, state
 from .vm_sessions import VMSource
 
 

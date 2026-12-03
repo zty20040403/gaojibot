@@ -18,7 +18,7 @@ from src.plugins.ai_chat.application.owned_sandbox import (
 from src.plugins.ai_chat.execution_control import LeaseLost
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, BackgroundToolSource, EndpointKey
 
-from .conversation_control import permitted, state
+from ...platform_delivery.conversation_control import permitted, state
 from .file_upload import FileUploadError, FileUploader, MAX_FILE_BYTES
 from ...media.image_formats import artifact_filename as canonical_artifact_filename
 from ...platform_delivery.lease import assert_epoch

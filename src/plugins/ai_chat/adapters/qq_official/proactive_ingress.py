@@ -14,7 +14,7 @@ import weakref
 import psycopg
 from src.bot_storage import DatabaseError
 
-from .conversation_control import state as control_state
+from ...platform_delivery.conversation_control import state as control_state
 from ...media.types import MediaDenied
 from src.plugins.ai_chat.platform_delivery.lease import assert_epoch,LeaseLost as AccountLeaseLost
 from src.plugins.ai_chat.platform_delivery.identity_store import snapshot
@@ -75,7 +75,7 @@ class ProactiveIngress:
         message=c.execute('SELECT m.*,co.scope_key FROM messages m JOIN conversations co USING(conversation_id) WHERE canonical_message_id=? AND m.canonical_message_id>=co.min_canonical_message_id',
             (inbox['canonical_message_id'],)).fetchone()
         if message is None:raise MigrationDenied('proactive_source_unavailable')
-        from .conversation_control import permitted
+        from ...platform_delivery.conversation_control import permitted
         if not permitted(c,ep,canonical=message['canonical_message_id']):
             raise MigrationDenied('conversation_stopped_or_replaced')
         try:daily_budgets.require(c,ep,now=self._now())

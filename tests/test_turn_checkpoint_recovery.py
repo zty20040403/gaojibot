@@ -41,7 +41,7 @@ async def child(base, schema, phase):
     case = turn_fixture.OfficialTurnEndToEndTests('test_command_uses_existing_router_and_never_calls_model')
     case.database, case.logger = database, logging.getLogger('TEST_CHECKPOINT_CHILD')
     app = case.application()
-    from src.plugins.ai_chat.adapters.qq_official import turns
+    from src.plugins.ai_chat.platform_delivery import executions as turns
     from src.plugins.ai_chat.adapters.qq_official.progress import ProgressEmitter
     from src.plugins.ai_chat.tool_invocation import active_tool_call_id
 

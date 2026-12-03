@@ -10,10 +10,9 @@ from unittest.mock import AsyncMock, Mock
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
-from src.plugins.ai_chat.adapters.qq_official.turn_platform import TransportState
-from src.plugins.ai_chat.adapters.qq_official.turns import (
-    OfficialTurnConsumer, begin_execution, claim_execution,
-)
+from src.plugins.ai_chat.platform_delivery.turn_platform import TransportState
+from src.plugins.ai_chat.adapters.qq_official.turns import OfficialTurnConsumer
+from src.plugins.ai_chat.platform_delivery.executions import begin_execution, claim_execution
 from src.plugins.ai_chat.application import chat_orchestrator as orchestrator_module
 from src.plugins.ai_chat.application.commands import CommandServices
 from src.plugins.ai_chat.delivery import DeliveryStore

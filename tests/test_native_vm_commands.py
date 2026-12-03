@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from src.plugins.ai_chat.adapters.qq_official import turns
+from src.plugins.ai_chat.platform_delivery import executions
 from src.plugins.ai_chat.application.commands import CommandResult
 from tests import qq_official_turn_fixture as base
 
@@ -43,12 +44,12 @@ class NativeVMCommandTests(unittest.IsolatedAsyncioTestCase):
                 original = self.f.now
                 self.f.now = row['deadline_at']
                 try:
-                    with self.assertRaises(turns.LifecycleError):
+                    with self.assertRaises(executions.LifecycleError):
                         authorize(cursor)
                 finally:
                     self.f.now = original
                 cursor.execute('UPDATE qq_official_endpoints SET route_epoch=route_epoch+1 WHERE endpoint_key=?',(inbound.endpoint.key,))
-                with self.assertRaises(turns.LifecycleError):
+                with self.assertRaises(executions.LifecycleError):
                     authorize(cursor)
                 cursor.execute('UPDATE qq_official_endpoints SET route_epoch=route_epoch-1 WHERE endpoint_key=?',(inbound.endpoint.key,))
                 authorize(cursor)

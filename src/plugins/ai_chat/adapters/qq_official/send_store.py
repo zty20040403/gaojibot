@@ -188,7 +188,7 @@ class OfficialSendStore(OutboxStore):
                 (int(self.clock()), endpoint.key))
 
     def _conversation_permitted(self, cursor, row, token):
-        from .conversation_control import permitted
+        from ...platform_delivery.conversation_control import permitted
         if row['purpose'] == 'unsolicited' and row['source_canonical_message_id'] is not None:
             if self.source_guard is None:
                 return False

@@ -103,7 +103,7 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
             canonical_message_id=f.message.canonical_message_id, native_message_id='TEST_INPUT',
             endpoint_generation=1, route_epoch=1)
         inbound = service.restore(source)
-        from src.plugins.ai_chat.adapters.qq_official.turn_platform import ExecutionBinding
+        from src.plugins.ai_chat.platform_delivery.executions import ExecutionBinding
         life = ExecutionBinding(f.token, handle, f.admission)
         turn = TurnState(ToolContext(SimpleNamespace(context=app), inbound=inbound,
             platform=SimpleNamespace(account=f.account, execution=life)), model_profile=profile)

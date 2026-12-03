@@ -1,84 +1,19 @@
 """Official turn platform: section streaming, progress, and direct outbox handoff."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import time
 
-from src.plugins.ai_chat.adapters.qq_official.conversation_control import permitted
 from src.plugins.ai_chat.platform_delivery.identity_store import snapshot
+from ...platform_delivery.executions import ExecutionBinding
+from ...platform_delivery.turn_platform import PlatformBoundaryError, TransportState, TurnReadiness
 from src.plugins.ai_chat.platform_delivery.lease import LeaseLost, assert_epoch
 from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
-from src.plugins.ai_chat.execution_control import LeaseLost as ToolLeaseLost
 from src.plugins.ai_chat.message_ir import MessageBody
 from src.plugins.ai_chat.platform_types import (
-    AccountKey, ActorKey, EffectiveCapabilities, EndpointKey, InboundMessage,
+    EffectiveCapabilities, InboundMessage,
     PlatformFeatures, SendOutcome, SendRequest,
 )
-
-
-class PlatformBoundaryError(RuntimeError):
-    """Fixed safe diagnostic only; external exceptions are never interpolated."""
-
-
-class ExecutionError(RuntimeError):
-    pass
-
-
-class ExecutionFenceLost(ExecutionError, ToolLeaseLost):
-    pass
-
-
-@dataclass(eq=False)
-class ExecutionHandle:
-    execution_id: str
-    inbox_id: str = field(repr=False)
-    endpoint: EndpointKey = field(repr=False)
-    actor: ActorKey = field(repr=False)
-    canonical_message_id: int
-    source_native_message_id: str = field(repr=False)
-    scope_key: str = field(repr=False)
-    endpoint_generation: int
-    route_epoch: int
-    account_fencing_epoch: int
-    execution_revision: int
-    lease_generation: int
-    deadline_at: int
-    result_purpose: str
-    execution_kind: str
-
-
-def assert_execution_current(cursor, *, token, handle: ExecutionHandle, now: int, admission):
-    assert_epoch(cursor, token)
-    if handle.endpoint.account.key != token.account_key or not admission(cursor, handle.endpoint, handle.actor):
-        raise ExecutionFenceLost("turn_not_admitted")
-    row = cursor.execute("SELECT * FROM qq_official_turn_executions WHERE execution_id=?",
-                         (handle.execution_id,)).fetchone()
-    if (row is None or row["account_fencing_epoch"] != token.epoch or handle.account_fencing_epoch != token.epoch
-            or row['execution_revision'] != handle.execution_revision or row["state"] in {"cancelled", "needs_attention"}):
-        raise ExecutionFenceLost("turn_closed")
-    if handle.execution_kind == 'chat' and row['state'] in {'prepared', 'executing'}:
-        owned = cursor.execute('''SELECT 1 FROM scope_leases WHERE scope_key=? AND lease_owner=?
-            AND lease_generation=? AND expires_at>? FOR UPDATE''',
-            (handle.scope_key, token.holder_id, handle.lease_generation, now)).fetchone()
-        if not owned:
-            raise ExecutionFenceLost('turn_lease_lost')
-    if not permitted(cursor, handle.endpoint, canonical=row["canonical_message_id"],
-                     commands=row["execution_kind"] == "command"):
-        raise ExecutionFenceLost("conversation_stopped_or_replaced")
-    return row
-
-
-@dataclass(frozen=True)
-class TransportState:
-    account: AccountKey = field(repr=False)
-    credentials_ready: bool
-    authenticated: bool
-
-
-@dataclass(frozen=True)
-class TurnReadiness:
-    blocker: str | None
-    delivery_condition: str = "not_checked"
 
 
 @dataclass(frozen=True)
@@ -103,21 +38,6 @@ class TurnDeliveryPolicy:
 
     def turn_policy(self) -> TurnDeliveryPolicy:
         return self
-
-
-@dataclass(frozen=True)
-class ExecutionBinding:
-    token: object = field(repr=False)
-    handle: ExecutionHandle = field(repr=False)
-    admission: object = field(repr=False)
-
-    def current(self, cursor, now):
-        return assert_execution_current(
-            cursor, token=self.token, handle=self.handle, now=now, admission=self.admission,
-        )
-
-    def logical_key(self) -> str:
-        return "qq-turn-result:" + self.handle.execution_id
 
 
 OVERFLOW_HEAD_CHARS = 1500
@@ -177,6 +97,9 @@ class OfficialTurnPlatform:
         self.progress = ProgressEmitter(token=execution.token, outbox=outbox,
             current=current_progress, database_calls=database_calls, wake=sender_wake,
             reserve_final_slots=self.policy.max_parts)
+
+    def logical_key(self):
+        return "qq-turn-result:" + self.execution.handle.execution_id
 
     def _endpoint(self, endpoint):
         if endpoint != self.endpoint:
@@ -249,7 +172,7 @@ class OfficialTurnPlatform:
             raise PlatformBoundaryError("needs_attachment")
         ref = self.outbox.enqueue(
             self.execution.token, rendered=rendered, requester=handle.actor,
-            logical_key=self.execution.logical_key(), source_scope_key=handle.scope_key,
+            logical_key=self.logical_key(), source_scope_key=handle.scope_key,
             source_canonical_message_id=handle.canonical_message_id,
             turn_id=turn_id if turn_id is not None else current["journal_turn_id"],
             expires_at=handle.deadline_at, purpose=handle.result_purpose,
@@ -276,7 +199,7 @@ class OfficialTurnPlatform:
         from .mentions import parse_mention_body
 
         def meta():
-            from .conversation_control import state
+            from ...platform_delivery.conversation_control import state
             now = int(self._clock())
             with self.outbox.deliveries.transaction() as cursor:
                 if self._render(cursor, parse_mention_body(cursor, self.endpoint, text)).status == "ready":
@@ -319,7 +242,7 @@ class OfficialTurnPlatform:
                 allowed_mentions=self.outbox.mention_authority(cursor, self.endpoint),
                 paragraphs=True, math_mode="dollar_delimiters")
             self.outbox.enqueue(self.execution.token, rendered=rendered, requester=handle.actor,
-                logical_key=f"{self.execution.logical_key()}:stream:{index}",
+                logical_key=f"{self.logical_key()}:stream:{index}",
                 source_scope_key=handle.scope_key, source_native_message_id=self.inbound.native_message_id,
                 source_canonical_message_id=handle.canonical_message_id, turn_id=current["journal_turn_id"],
                 expires_at=handle.deadline_at, purpose=handle.result_purpose, transaction_cursor=cursor)
@@ -339,7 +262,7 @@ class OfficialTurnPlatform:
             return SendOutcome("failed", reason="invalid_send_request")
         self._endpoint(request.endpoint)
         if (request.actor != self.inbound.actor or request.route_epoch != self.execution.handle.route_epoch
-                or request.delivery_id != self.execution.logical_key() or request.fragment_id
+                or request.delivery_id != self.logical_key() or request.fragment_id
                 or request.reply_to_native_message_id not in {None, self.inbound.native_message_id}):
             return SendOutcome("failed", reason="request_identity_mismatch")
         try:

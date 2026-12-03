@@ -150,7 +150,7 @@ class OfficialBackgroundAgents:
                 or route['generation'] != row['endpoint_generation'] or route['route_epoch'] != row['route_epoch']
                 or not self.runtime.store.admitted(cursor, endpoint, actor)):
             raise PermissionError('后台任务的原会话或权限已改变。')
-        from .conversation_control import permitted
+        from ...platform_delivery.conversation_control import permitted
         if not scheduled and not permitted(cursor,endpoint,canonical=row['canonical_message_id'],
                 generation=row.get('conversation_generation')):
             raise PermissionError('会话已停止或任务属于停止前的回合。')
@@ -177,7 +177,7 @@ class OfficialBackgroundAgents:
                     project = arguments.get('fork_project', '')
                     if project and (not isinstance(project, str) or not re.fullmatch(r'[\w-]{1,80}', project) or resume_id is not None or workdir):
                         raise ValueError('fork_project 只填 /work/projects 下的项目名，不与 workdir 或 resume 一起使用。')
-                    from .conversation_control import state
+                    from ...platform_delivery.conversation_control import state
                     source = dict(source, actor_key=inbound.actor.key, native_message_id=inbound.native_message_id,
                         conversation_generation=state(cursor, inbound.endpoint)['stop_generation'],
                         source_execution_id=life.handle.execution_id)

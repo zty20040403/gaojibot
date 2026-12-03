@@ -512,7 +512,7 @@ class OfficialRuntime:
                 return
             def read():
                 from ...platform_types import EndpointKey
-                from .conversation_control import state
+                from ...platform_delivery.conversation_control import state
                 with self.store.transaction() as cursor:
                     generations = {key:state(cursor,EndpointKey.parse(key))['stop_generation'] for key in endpoints}
                     cancelled = cursor.execute('SELECT job_id FROM background_jobs WHERE state=\'cancelled\' AND job_id IN ('+
@@ -685,7 +685,7 @@ class OfficialRuntime:
     def _recover_interrupted_turns(self, token):
         from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
         from .turns import enqueue_turn_notice
-        from .conversation_control import permitted
+        from ...platform_delivery.conversation_control import permitted
 
         from ...background_tools import workspace_owner
         ops = self.application.settings.sandbox_operations_owners if self.application is not None else ()

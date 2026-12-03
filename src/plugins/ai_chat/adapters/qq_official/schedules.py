@@ -72,7 +72,7 @@ class ScheduleRuntime:
                 return
             source = json.loads(row['source_json'])
             endpoint, actor = self.agents.check(cursor, source, scheduled=True)
-            from .conversation_control import state
+            from ...platform_delivery.conversation_control import state
             current = state(cursor,endpoint)
             if current['stopped']:
                 due = next_time(cron=row['cron'],now=now) if row['cron'] else None

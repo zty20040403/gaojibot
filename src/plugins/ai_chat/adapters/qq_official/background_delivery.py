@@ -116,7 +116,7 @@ async def present_wake(service, endpoint, text: str, *, unit: str = ''):
     app, runtime = service.app, service.runtime
 
     def check_and_prepare():
-        from .conversation_control import state
+        from ...platform_delivery.conversation_control import state
         from ...platform_delivery.lease import assert_epoch
         from ...platform_types import ActorKey, InboundMessage
 

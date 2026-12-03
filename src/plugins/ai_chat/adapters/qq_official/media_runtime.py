@@ -298,7 +298,7 @@ class MediaSession:
             row = platform.execution.current(cursor, now)
             if row['state'] != 'executing' or row['execution_kind'] != 'chat' or now >= row['deadline_at']:
                 raise MediaDenied('artifact_source_unavailable')
-            from .conversation_control import state
+            from ...platform_delivery.conversation_control import state
             return (platform.execution.handle.execution_id, row['deadline_at'],
                     row['journal_turn_id'], state(cursor, self.inbound.endpoint)['stop_generation'])
 

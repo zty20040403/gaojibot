@@ -43,7 +43,7 @@ class DetailTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
    self.assertTrue(self.reader.read(section=section)['checkpoint']['session_present'])
  async def test_real_ingest_execution_deadline_and_safe_reason(self):
   from src.plugins.ai_chat.adapters.qq_official.inbox import record_pending_inbox
-  from src.plugins.ai_chat.adapters.qq_official.turns import claim_execution
+  from src.plugins.ai_chat.platform_delivery.executions import claim_execution
   from src.plugins.ai_chat.platform_delivery.lease import assert_epoch
   from src.plugins.ai_chat.ledger import MessageLedger
   ledger=MessageLedger(self.database);self.addCleanup(ledger.close)

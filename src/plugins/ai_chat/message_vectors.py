@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 
-from .adapters.qq_official.conversation_control import permitted,state
+from .platform_delivery.conversation_control import permitted,state
 from .conversation_keys import account_job_kind
 from .platform_delivery.lease import assert_epoch
 from .conversation_scope import ConversationScope

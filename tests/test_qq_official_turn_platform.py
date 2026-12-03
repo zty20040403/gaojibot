@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
-from src.plugins.ai_chat.adapters.qq_official.turn_platform import (
-    ExecutionBinding, OfficialTurnPlatform, PlatformBoundaryError, TransportState,
-)
+from src.plugins.ai_chat.platform_delivery.executions import ExecutionBinding
+from src.plugins.ai_chat.adapters.qq_official.turn_platform import OfficialTurnPlatform
+from src.plugins.ai_chat.platform_delivery.turn_platform import PlatformBoundaryError, TransportState
 from src.plugins.ai_chat.application.commands import quote_command_text
 from src.plugins.ai_chat.delivery import DeliveryStore
 from src.plugins.ai_chat.message_ir import MediaNode, MentionNode, MessageBody, TextNode

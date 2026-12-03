@@ -13,7 +13,8 @@ from src.qq_official.credentials import (
     Credentials, CredentialError, DEFAULT_API_BASE, SANDBOX_API_BASE,
     _read_secret, validate_api_base,
 )
-from .turn_platform import PlatformBoundaryError, TurnDeliveryPolicy
+from ...platform_delivery.turn_platform import PlatformBoundaryError
+from .turn_platform import TurnDeliveryPolicy
 
 
 class OfficialConfigurationError(ValueError):

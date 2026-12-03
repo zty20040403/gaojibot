@@ -3,7 +3,7 @@ from ...application.commands import CommandResult
 from ...build_version import version_label
 from ...model_billing_views import windows,status_lines
 from ...budget_views import project,status_lines as budget_lines
-from .conversation_control import state
+from ...platform_delivery.conversation_control import state
 
 
 def command(runtime,life,app):

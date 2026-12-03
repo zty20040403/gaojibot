@@ -62,7 +62,7 @@ def enqueue_plan(cursor, *, token, rendered: RenderedPlan, requester: ActorKey,
         return manifest, idem, part_keys, contents
 
     def conversation(cursor, endpoint, control_view):
-        from .conversation_control import permitted, state
+        from ...platform_delivery.conversation_control import permitted, state
         command = cursor.execute("""SELECT 1 FROM qq_official_turn_executions WHERE endpoint_key=? AND requester_actor_key=?
         AND canonical_message_id=? AND execution_kind='command' AND state IN ('prepared','executing','result_ready','handed_off')""",
             (endpoint.key, requester.key, source_canonical_message_id)).fetchone() is not None

@@ -82,7 +82,7 @@ class VMSessionTests(OutboxFixture):
         self.query('INSERT INTO conversation_settings(scope_key,stopped,stop_generation) VALUES (?,TRUE,1)',
             (self.endpoint.scope.key,))
         self.assertEqual(self.store.authenticate(credential.token),credential.source)
-        from src.plugins.ai_chat.adapters.qq_official.conversation_control import permitted
+        from src.plugins.ai_chat.platform_delivery.conversation_control import permitted
         with self.tx() as cursor:
             self.assertFalse(permitted(cursor,self.endpoint,generation=0))
 

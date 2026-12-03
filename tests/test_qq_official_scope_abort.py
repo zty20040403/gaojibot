@@ -6,7 +6,7 @@ from unittest.mock import patch
 from prometheus_client import CollectorRegistry
 
 from src.plugins.ai_chat.adapters.qq_official.official_metrics import official_metrics
-from src.plugins.ai_chat.adapters.qq_official.turn_platform import ExecutionFenceLost
+from src.plugins.ai_chat.platform_delivery.executions import ExecutionFenceLost
 from src.plugins.ai_chat.application.chat_orchestrator import ChatFailure
 from src.plugins.ai_chat.execution_control import LeaseLost
 from tests import qq_official_turn_fixture as fixture
@@ -27,7 +27,7 @@ class ScopeAbortTests(fixture.ConsumerTests):
             await asyncio.Event().wait()
 
         self.agent.side_effect = expire
-        with patch('src.plugins.ai_chat.adapters.qq_official.turns.TURN_LEASE_SECONDS', 1):
+        with patch('src.plugins.ai_chat.platform_delivery.executions.TURN_LEASE_SECONDS', 1):
             await asyncio.wait_for(self.consumer(self.f.inbox), 5)
         await self.consumer(self.f.inbox)  # A duplicate dispatch cannot send another notice.
         self.assertEqual(self.agent.await_count, 2)
