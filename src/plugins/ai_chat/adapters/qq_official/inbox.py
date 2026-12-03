@@ -1,17 +1,13 @@
 """Official QQ gateway reception, deduplication, admission, and single-pass ledger write."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
-import hashlib
+from dataclasses import replace
+from functools import partial
 import json
 import re
-import secrets
 import time
-import unicodedata
 
 from src.bot_storage import StoreCursor
-from src.plugins.ai_chat.conversation_scope import ConversationScope
-from src.plugins.ai_chat.image_captions import ingest_captions
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.message_ir import MentionNode, MessageBody, TextNode, fallback_text
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
@@ -20,54 +16,13 @@ from src.qq_official.gateway import GatewayCheckpoint
 
 from . import peer_bots
 from .authority import OwnerAuthority
-from .binding import BindingCommand, BindingContext, BindingDecision, BindingReducer
+from .binding import BindingCommand, BindingContext, BindingReducer
 from .codec import DecodedMessage, RejectedMessage, decode_message
 from .conversation_control import ingest as ingest_control
 from .input_normalization import normalize_input, retired_approval_input
+from ...platform_delivery import inbox as shared_inbox
 from ...platform_delivery.lease import LeaseToken, assert_epoch
-from ...platform_delivery.store import AccountEndpointStore, IngressError
-from ...platform_delivery.attention import record_group_activity
-
-
-def durable_key(namespace: str, *parts: str) -> str:
-    encoded = json.dumps([namespace, *parts], ensure_ascii=True, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode()).hexdigest()
-
-
-def valid_identifier(value, limit: int = 256) -> bool:
-    try:
-        return (isinstance(value, str) and bool(value.strip())
-                and len(value.encode("utf-8")) <= limit
-                and not any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value))
-    except UnicodeError:
-        return False
-
-
-@dataclass(frozen=True)
-class IngestResult:
-    status: str
-    reason_code: str = ""
-    canonical_message_id: int | None = None
-    echo_state: str = "unknown"
-    reply_requested: bool = False
-    endpoint_key: str = ""
-    sender_actor_key: str = ""
-    route_epoch: int = 0
-    turn_text: str = ""
-    conversation_control: dict | None = None
-    conversation_generation: int = 0
-    conversation_stopped: bool = False
-
-
-@dataclass(frozen=True)
-class Acceptance:
-    disposition: str
-    inbox_id: str | None = None
-    reason: str = ""
-    binding: BindingDecision | None = field(default=None, repr=False)
-    _native_admission: object = field(default=None, repr=False)
-    _prepared: object = field(default=None, repr=False)
-    ingested: IngestResult | None = field(default=None, repr=False)
+from ...platform_delivery.store import IngressError
 
 
 def _ledger_body(decoded: DecodedMessage) -> MessageBody:
@@ -129,133 +84,80 @@ def _record_index(cursor: StoreCursor, decoded: DecodedMessage, canonical: int, 
          canonical, now, now))
 
 
+def _ledger_values(cursor, decoded, scope_key):
+    reply_target = _reply_target(cursor, decoded, scope_key)
+    return reply_target, (decoded.reference.message_index, decoded.reference.referenced_index), {
+        "sender_display": peer_bots.display(decoded), "body": _ledger_body(decoded),
+        "raw_event": {"source": "qq-official", "message_type": decoded.evidence.message_type,
+                      "reference_conflict": decoded.reference.conflicting,
+                      "codec_warnings": list(decoded.evidence.warnings), "truncated": decoded.evidence.truncated,
+                      "sender_is_bot": decoded.sender_is_bot},
+    }
+
+
+def _allow_reply(cursor, endpoint, decoded, now):
+    return not (decoded.sender_is_bot and peer_bots.exchange_exhausted(cursor, endpoint.key, now))
+
+
 def _write_to_ledger(
     cursor: StoreCursor, *, inbox_id: str, account: AccountKey, endpoint: EndpointKey,
     endpoint_row, decoded: DecodedMessage, input_text: str, input_version: int,
     trigger_requested: bool, ledger: MessageLedger, now: int, owner_authority=None,
-) -> IngestResult:
-    scope_key = str(endpoint_row["canonical_scope_key"])
-    reply_target = _reply_target(cursor, decoded, scope_key)
-    recorded = ledger.record_message(
-        ConversationScope.from_key(scope_key), native_message_id=decoded.native_message_id,
-        sender_native_user_id=decoded.actor.native_user_id, sender_display=peer_bots.display(decoded),
-        body=_ledger_body(decoded), occurred_at=decoded.occurred_at,
-        reply_to_native_message_id=reply_target[0] if reply_target else None, actor=decoded.actor,
-        source_endpoint=endpoint,
-        raw_event={"source": "qq-official", "message_type": decoded.evidence.message_type,
-                   "reference_conflict": decoded.reference.conflicting,
-                   "codec_warnings": list(decoded.evidence.warnings), "truncated": decoded.evidence.truncated,
-                   "sender_is_bot": decoded.sender_is_bot},
-        transaction_cursor=cursor,
+) -> shared_inbox.IngestResult:
+    return shared_inbox.write_to_ledger(
+        cursor, inbox_id=inbox_id, account=account, endpoint=endpoint, endpoint_row=endpoint_row,
+        decoded=decoded, input_text=input_text, input_version=input_version,
+        trigger_requested=trigger_requested, ledger=ledger, now=now,
+        ledger_values=_ledger_values, record_index=_record_index,
+        control=partial(ingest_control, authority=owner_authority), allow_reply=_allow_reply,
     )
-    ingest_captions(cursor, recorded, now)
-    canonical = recorded.canonical_message_id
-    cursor.execute("""INSERT INTO qq_official_messages
-        (message_id,account_key,endpoint_key,native_message_id,canonical_message_id,
-         direction,msg_idx,ref_msg_idx,inbox_id,created_at)
-        VALUES (?,?,?,?,?,'inbound',?,?,?,?)""",
-        (secrets.token_hex(16), account.key, endpoint.key, decoded.native_message_id, canonical,
-         decoded.reference.message_index, decoded.reference.referenced_index, inbox_id, now))
-    _record_index(cursor, decoded, canonical, now)
-    cursor.execute("""UPDATE qq_official_inbound_events SET status='processed',reason_code=NULL,
-        canonical_message_id=?,echo_state='not_echo',turn_text=?,turn_text_version=?,
-        processed_at=?,updated_at=? WHERE inbox_id=? AND account_key=?""",
-        (canonical, input_text, input_version, now, now, inbox_id, account.key))
-    receipt, current = ingest_control(
-        cursor, inbox_id=inbox_id, decoded=decoded, text=input_text, now=now, authority=owner_authority,
-    )
-    command = input_text.lstrip().startswith(("/", "!"))
-    # Quoting a member's message is not addressing gaoji; only quoting gaoji's own is.
-    replies_to_bot = reply_target is not None and reply_target[1]
-    reply = endpoint.kind == "private" or trigger_requested or decoded.mentions_bot or replies_to_bot
-    reply = bool(receipt) or bool(reply and (not current["stopped"] or command))
-    if reply and decoded.sender_is_bot and peer_bots.exchange_exhausted(cursor, endpoint.key, now):
-        reply = False
-    cursor.execute("UPDATE qq_official_inbound_events SET trigger_requested=? WHERE inbox_id=? AND account_key=?",
-                   (reply, inbox_id, account.key))
-    record_group_activity(cursor, endpoint, canonical, now, direct=reply or command or current['stopped'])
-    return IngestResult(
-        "processed", "", canonical, echo_state="not_echo", reply_requested=reply,
-        endpoint_key=endpoint.key, sender_actor_key=decoded.actor.key,
-        route_epoch=int(endpoint_row["route_epoch"]), turn_text=input_text,
-        conversation_control=receipt, conversation_generation=int(current["stop_generation"]),
-        conversation_stopped=bool(current["stopped"]),
-    )
+
+
+def _decode_pending(row, account):
+    try:
+        dispatch = parse_dispatch(row["payload_json"])
+        decoded = decode_message(dispatch, account, row["received_at"])
+    except (EventParseError, ValueError, TypeError):
+        return shared_inbox.IngestResult("quarantined", "invalid_payload", echo_state="not_echo")
+    if isinstance(decoded, RejectedMessage):
+        return shared_inbox.IngestResult(
+            "processed" if decoded.disposition == "bot_origin" else "quarantined",
+            "bot_origin" if decoded.disposition == "bot_origin" else decoded.reason,
+            echo_state="possible_self" if decoded.disposition == "bot_origin" else "not_echo")
+    return dispatch, decoded
+
+
+def _prepare_pending(dispatch, endpoint):
+    prepared_input = normalize_input(dispatch)
+    if prepared_input.kind != "message" or retired_approval_input(
+            prepared_input, dispatch.message.content, private=endpoint.kind == "private"):
+        return None
+    return prepared_input
 
 
 def record_pending_inbox(
     cursor: StoreCursor, *, inbox_id: str, lease_token: LeaseToken, ledger: MessageLedger,
     epoch_guard=assert_epoch, admission=None, now: int | None = None, owner_authority=None,
-) -> IngestResult:
-    """Record a pending inbox event into the ledger inside the caller's transaction."""
-    timestamp = int(time.time()) if now is None else now
-    # A pending /stop, /start or /kill takes the exclusive account lock in ingest_control.
-    epoch_guard(cursor, lease_token, for_update=True)
-    account = AccountKey.parse(lease_token.account_key)
-    row = cursor.execute("SELECT * FROM qq_official_inbound_events WHERE inbox_id=? AND account_key=?",
-                         (inbox_id, account.key)).fetchone()
-    if row is None:
-        return IngestResult("missing", "inbox_not_found")
-    if row["status"] != "pending":
-        return IngestResult(str(row["status"]), str(row["reason_code"] or ""),
-                            row["canonical_message_id"], str(row["echo_state"]), bool(row["trigger_requested"]))
-    endpoint_row = cursor.execute("""SELECT * FROM qq_official_endpoints
-        WHERE endpoint_key=? AND account_key=? FOR UPDATE""", (row["endpoint_key"], account.key)).fetchone()
-    row = cursor.execute("""SELECT * FROM qq_official_inbound_events
-        WHERE inbox_id=? AND account_key=? FOR UPDATE""", (inbox_id, account.key)).fetchone()
-    if row["status"] != "pending":
-        return IngestResult(str(row["status"]), str(row["reason_code"] or ""),
-                            row["canonical_message_id"], str(row["echo_state"]), bool(row["trigger_requested"]))
-
-    def finish(status="processed", reason="", canonical=None, echo="not_echo"):
-        cursor.execute("""UPDATE qq_official_inbound_events SET status=?,reason_code=?,
-            canonical_message_id=?,echo_state=?,processed_at=?,updated_at=? WHERE inbox_id=? AND account_key=?""",
-            (status, reason or None, canonical, echo, timestamp, timestamp, inbox_id, account.key))
-        return IngestResult(status, reason, canonical, echo)
-
-    if endpoint_row is None:
-        return finish("quarantined", "missing_endpoint")
-    endpoint = EndpointKey.parse(str(row["endpoint_key"]))
-    if (row["endpoint_generation"] != endpoint_row["generation"]
-            or row["route_epoch"] != endpoint_row["route_epoch"]
-            or endpoint_row["binding_state"] == "revoked" or endpoint_row["membership_state"] == "absent"
-            or (endpoint.kind == "group" and (endpoint_row["binding_state"] != "active"
-                                              or endpoint_row["membership_state"] != "present"))):
-        return finish("revoked", "endpoint_no_longer_admitted")
-    if row["payload_expires_at"] is not None and row["payload_expires_at"] <= timestamp:
-        return finish("skipped", "payload_expired")
-    try:
-        dispatch = parse_dispatch(row["payload_json"])
-        decoded = decode_message(dispatch, account, row["received_at"])
-    except (EventParseError, ValueError, TypeError):
-        return finish("quarantined", "invalid_payload")
-    if isinstance(decoded, RejectedMessage):
-        return finish("processed" if decoded.disposition == "bot_origin" else "quarantined",
-                      "bot_origin" if decoded.disposition == "bot_origin" else decoded.reason,
-                      echo="possible_self" if decoded.disposition == "bot_origin" else "not_echo")
-    existing = cursor.execute("""SELECT * FROM qq_official_messages
-        WHERE account_key=? AND endpoint_key=? AND native_message_id=?""",
-        (account.key, endpoint.key, decoded.native_message_id)).fetchone()
-    if existing is not None and existing["direction"] == "outbound":
-        return finish(reason="outbound_echo", echo="confirmed_self")
-    if admission is None or admission(cursor, endpoint, decoded.actor) is not True:
-        return finish("revoked", "policy_denied")
-    if existing is not None:
-        return finish(reason="duplicate_message", canonical=existing["canonical_message_id"])
-    prepared_input = normalize_input(dispatch)
-    if prepared_input.kind != "message" or retired_approval_input(
-            prepared_input, dispatch.message.content, private=endpoint.kind == "private"):
-        cursor.execute("UPDATE qq_official_inbound_events SET payload_json=NULL WHERE inbox_id=?", (inbox_id,))
-        return finish("quarantined", "input_sensitive_control")
-    return _write_to_ledger(
-        cursor, inbox_id=inbox_id, account=account, endpoint=endpoint, endpoint_row=endpoint_row,
-        decoded=decoded, input_text=prepared_input.input_text, input_version=prepared_input.version,
-        trigger_requested=bool(row["trigger_requested"]), ledger=ledger, now=timestamp,
-        owner_authority=owner_authority,
+) -> shared_inbox.IngestResult:
+    """Bind QQ decoding, privacy and evidence to the shared TxB on this cursor."""
+    return shared_inbox.record_pending_inbox(
+        cursor, inbox_id=inbox_id, lease_token=lease_token, ledger=ledger,
+        epoch_guard=epoch_guard, admission=admission, now=now,
+        decode=_decode_pending, prepare_input=_prepare_pending,
+        write=partial(_write_to_ledger, owner_authority=owner_authority),
     )
 
 
-class OfficialInboxStore(AccountEndpointStore):
+def _same_event_family(first_type, event_type):
+    return first_type == event_type or first_type in MESSAGE_EVENTS and event_type in MESSAGE_EVENTS
+
+
+def _matches_actor(original, account, actor):
+    first = decode_message(parse_dispatch(original["payload_json"]), account, original["received_at"])
+    return isinstance(first, DecodedMessage) and first.actor == actor
+
+
+class OfficialInboxStore(shared_inbox.InboxStore):
     def __init__(self, database, *, binding: BindingReducer, jobs=None,
                  authority: OwnerAuthority | None = None, private_policy: str = "owner_only",
                  private_allowed_openids: tuple[str, ...] = (), payload_retention_hours: int = 24,
@@ -330,12 +232,12 @@ class OfficialInboxStore(AccountEndpointStore):
                 WHERE account_key=?""", (reason, int(self.clock()), token.account_key))
 
     def accept(self, frame: dict, *, token, session_id: str, received_at: int | None = None,
-               ledger: MessageLedger | None = None) -> Acceptance:
+               ledger: MessageLedger | None = None) -> shared_inbox.Acceptance:
         account = AccountKey.parse(token.account_key)
         active_ledger = ledger if ledger is not None else self.ledger
         now = int(self.clock()) if received_at is None else received_at
         if (not isinstance(frame, dict) or frame.get("op") != 0 or type(frame.get("s")) is not int
-                or not 0 <= frame["s"] < 2**63 or not valid_identifier(session_id, 512)
+                or not 0 <= frame["s"] < 2**63 or not shared_inbox.valid_identifier(session_id, 512)
                 or type(now) is not int or not 0 <= now < 2**63 - self.payload_retention_seconds):
             raise IngressError("Invalid official dispatch sequence envelope")
         seq = frame["s"]
@@ -359,7 +261,7 @@ class OfficialInboxStore(AccountEndpointStore):
             if existing is not None:
                 if existing["event_type"] != event_type:
                     raise IngressError("Official sequence identity conflict")
-                return Acceptance("duplicate", existing["inbox_id"], "duplicate_sequence")
+                return shared_inbox.Acceptance("duplicate", existing["inbox_id"], "duplicate_sequence")
             previous = state["durable_seq"] if state["session_id"] == session_id else None
             if previous is not None and seq != previous + 1:
                 raise IngressError("Official sequence is not contiguous")
@@ -372,7 +274,7 @@ class OfficialInboxStore(AccountEndpointStore):
             elif event_type in LIFECYCLE_EVENTS:
                 result = self._lifecycle(cursor, account, dispatch, now)
             else:
-                result = Acceptance("control" if event_type in {"READY", "RESUMED"} else "skipped", reason="control_event")
+                result = shared_inbox.Acceptance("control" if event_type in {"READY", "RESUMED"} else "skipped", reason="control_event")
             cursor.execute("""INSERT INTO qq_official_gateway_receipts
                 (account_key,session_id,seq,event_type,disposition,inbox_id,received_at) VALUES (?,?,?,?,?,?,?)""",
                 (account.key, session_id, seq, event_type, result.disposition, result.inbox_id, now))
@@ -393,120 +295,25 @@ class OfficialInboxStore(AccountEndpointStore):
                         ledger=active_ledger, now=now, owner_authority=self.authority,
                     )
                 else:
-                    row = cursor.execute("""SELECT i.*,m.sender_actor_key FROM qq_official_inbound_events i
-                        LEFT JOIN messages m USING(canonical_message_id) WHERE i.inbox_id=?""",
-                        (result.inbox_id,)).fetchone()
-                    if row is not None and row["status"] == "pending":
-                        ingested = record_pending_inbox(
-                            cursor, inbox_id=result.inbox_id, lease_token=token, ledger=active_ledger,
+                    ingested = shared_inbox.record_existing_inbox(
+                        cursor, inbox_id=result.inbox_id,
+                        record_pending=partial(record_pending_inbox, lease_token=token, ledger=active_ledger,
                             epoch_guard=self.epoch_guard, admission=self.admitted, now=now,
-                            owner_authority=self.authority,
-                        )
-                    elif row is not None:
-                        ingested = IngestResult(
-                            str(row["status"]), str(row["reason_code"] or ""), row["canonical_message_id"],
-                            echo_state=str(row["echo_state"]), reply_requested=bool(row["trigger_requested"]),
-                            endpoint_key=str(row["endpoint_key"] or ""),
-                            sender_actor_key=str(row["sender_actor_key"] or ""),
-                            route_epoch=int(row["route_epoch"] or 0),
-                            turn_text=str(row["turn_text"] or ""),
-                            conversation_control=row["conversation_control"],
-                            conversation_generation=int(row["conversation_generation"] or 0),
-                            conversation_stopped=bool(row["conversation_stopped"]),
-                        )
-                    else:
-                        ingested = IngestResult("missing", "inbox_not_found")
+                            owner_authority=self.authority),
+                    )
                 result = replace(result, ingested=ingested)
             cursor.execute("""UPDATE qq_official_accounts SET session_id=?,durable_seq=?,gateway_state='active',updated_at=?
                 WHERE account_key=?""", (session_id, seq, now, account.key))
             return result
 
-    @staticmethod
-    def _aliases(account, endpoint, event_id, native_id):
-        aliases = []
-        if valid_identifier(event_id):
-            aliases.append((durable_key("event", account.key, endpoint.key if endpoint else "", event_id),
-                            "event", endpoint.key if endpoint else None, event_id))
-        if endpoint is not None and valid_identifier(native_id):
-            aliases.append((durable_key("message", account.key, endpoint.key, native_id),
-                            "message", endpoint.key, native_id))
-        return aliases
-
-    def _duplicate(self, cursor, account, aliases, now, *, event_type, endpoint, native_id=None,
-                   actor=None, trigger_requested=False):
-        inbox_ids = set()
-        for key, kind, alias_endpoint, native in aliases:
-            row = cursor.execute("SELECT * FROM qq_official_inbound_dedup WHERE dedup_key=?", (key,)).fetchone()
-            if row is not None:
-                if (row["account_key"], row["key_kind"], row["endpoint_key"], row["native_id"]) != (account.key, kind, alias_endpoint, native):
-                    raise IngressError("Official dedup identity conflict")
-                inbox_ids.add(row["inbox_id"])
-        if len(inbox_ids) > 1:
-            return self._terminal(cursor, account, event_type, now, "conflicting_message_aliases")
-        if not inbox_ids:
-            return None
-        inbox_id = inbox_ids.pop()
-        original = cursor.execute("SELECT * FROM qq_official_inbound_events WHERE inbox_id=?", (inbox_id,)).fetchone()
-        current_endpoint = endpoint.key if endpoint else None
-        same_family = (original["event_type"] == event_type
-                       or original["event_type"] in MESSAGE_EVENTS and event_type in MESSAGE_EVENTS)
-        if not same_family or original["endpoint_key"] != current_endpoint or original["native_message_id"] != native_id:
-            return self._terminal(cursor, account, event_type, now, "conflicting_message_aliases")
-        if actor is not None and original["payload_json"] is not None:
-            first = decode_message(parse_dispatch(original["payload_json"]), account, original["received_at"])
-            if not isinstance(first, DecodedMessage) or first.actor != actor:
-                return self._terminal(cursor, account, event_type, now, "conflicting_message_aliases")
-        self._save_aliases(cursor, account, aliases, inbox_id, now)
-        if (trigger_requested and not original["trigger_requested"] and actor is not None
-                and original["echo_state"] == "not_echo" and original["payload_json"] is not None
-                and original["payload_expires_at"] is not None and original["payload_expires_at"] > now
-                and original["status"] in {"pending", "processed"}
-                and (original["status"] == "pending" or original["canonical_message_id"] is not None)):
-            target = cursor.execute("SELECT * FROM qq_official_endpoints WHERE endpoint_key=? FOR UPDATE",
-                                    (endpoint.key,)).fetchone()
-            if (target["generation"] == original["endpoint_generation"]
-                    and target["route_epoch"] == original["route_epoch"]
-                    and target["canonical_scope_key"] == endpoint.scope.key
-                    and self.admitted(cursor, endpoint, actor)):
-                if self.source_authority is not None:
-                    from ...execution_control import MigrationDenied
-                    try:
-                        self.source_authority.require_inbox(cursor, inbox_id, endpoint=endpoint,
-                                                            actor=actor, operation="ingest")
-                    except MigrationDenied:
-                        return Acceptance("duplicate", inbox_id, "migration_route_unavailable")
-                cursor.execute("UPDATE qq_official_inbound_events SET trigger_requested=TRUE,updated_at=? WHERE inbox_id=?",
-                               (now, inbox_id))
-                if original['status'] == 'processed':
-                    record_group_activity(cursor, endpoint, original['canonical_message_id'], now, direct=True)
-                return Acceptance("inbox", inbox_id, "new_at_event")
-        return Acceptance("duplicate", inbox_id, "duplicate_message")
-
-    @staticmethod
-    def _save_aliases(cursor, account, aliases, inbox_id, now):
-        for key, kind, endpoint, native in aliases:
-            cursor.execute("""INSERT INTO qq_official_inbound_dedup
-                (dedup_key,account_key,key_kind,endpoint_key,native_id,inbox_id,created_at)
-                VALUES (?,?,?,?,?,?,?) ON CONFLICT(dedup_key) DO NOTHING""",
-                (key, account.key, kind, endpoint, native, inbox_id, now))
-
-    def _insert(self, cursor, account, event_type, now, *, endpoint=None, endpoint_row=None,
-                native_id=None, event_id=None, status="pending", reason=None, payload=None, echo="unknown", trigger=False):
-        inbox_id = secrets.token_hex(16)
-        cursor.execute("""INSERT INTO qq_official_inbound_events
-            (inbox_id,account_key,endpoint_key,endpoint_generation,route_epoch,event_type,native_message_id,event_id,
-             payload_json,status,reason_code,echo_state,trigger_requested,received_at,payload_expires_at,created_at,updated_at,processed_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (inbox_id, account.key, endpoint.key if endpoint else None,
-             endpoint_row["generation"] if endpoint else None, endpoint_row["route_epoch"] if endpoint else None,
-             event_type, native_id, event_id, payload, status, reason, echo, trigger, now,
-             now + self.payload_retention_seconds if payload is not None else None, now, now,
-             None if status == "pending" else now))
-        return inbox_id
-
-    def _terminal(self, cursor, account, event_type, now, reason):
-        inbox_id = self._insert(cursor, account, event_type, now, status="quarantined", reason=reason)
-        return Acceptance("quarantined", inbox_id, reason)
+    def _require_source(self, cursor, inbox_id, endpoint, actor):
+        if self.source_authority is not None:
+            from ...execution_control import MigrationDenied
+            try:
+                self.source_authority.require_inbox(cursor, inbox_id, endpoint=endpoint,
+                                                    actor=actor, operation="ingest")
+            except MigrationDenied:
+                return shared_inbox.Acceptance("duplicate", inbox_id, "migration_route_unavailable")
 
     def _message(self, cursor, account, dispatch, now, token):
         decoded = decode_message(dispatch, account, now)
@@ -518,6 +325,8 @@ class OfficialInboxStore(AccountEndpointStore):
             cursor, account, aliases, now, event_type=dispatch.event_type, endpoint=endpoint, native_id=native_id,
             actor=decoded.actor if isinstance(decoded, DecodedMessage) else None,
             trigger_requested=decoded.mentions_bot if isinstance(decoded, DecodedMessage) else False,
+            same_family=_same_event_family, matches_actor=_matches_actor,
+            admission=self.admitted, require_source=self._require_source,
         )
         if duplicate is not None:
             return duplicate
@@ -562,7 +371,7 @@ class OfficialInboxStore(AccountEndpointStore):
                 decision = self.binding.apply(
                     cursor,
                     context=BindingContext(endpoint, decoded.actor,
-                        durable_key("binding-receipt", account.key, str(dispatch.seq), event_id or "", native_id),
+                        shared_inbox.durable_key("binding-receipt", account.key, str(dispatch.seq), event_id or "", native_id),
                         now, native_id),
                     command=command, lease_token=token,
                 )
@@ -594,23 +403,27 @@ class OfficialInboxStore(AccountEndpointStore):
         self._save_aliases(cursor, account, aliases, inbox_id, now)
         disposition = ("inbox" if status == "pending" else "quarantined" if status == "quarantined"
                        else "control" if decision or reason == "admin_control_unavailable" else "skipped")
-        return Acceptance(disposition, inbox_id, reason or "", decision,
+        return shared_inbox.Acceptance(disposition, inbox_id, reason or "", decision,
                           native_admission, prepared)
 
     def _lifecycle(self, cursor, account, dispatch, now):
         body = dispatch.data
-        if dispatch.event_id is not None and not valid_identifier(dispatch.event_id):
+        if dispatch.event_id is not None and not shared_inbox.valid_identifier(dispatch.event_id):
             return self._terminal(cursor, account, dispatch.event_type, now, "invalid_lifecycle_identity")
         group = dispatch.event_type.startswith("GROUP_")
         native = body.get("group_openid") if group else body.get("openid") or body.get("user_openid")
-        if not valid_identifier(native):
+        if not shared_inbox.valid_identifier(native):
             return self._terminal(cursor, account, dispatch.event_type, now, "invalid_lifecycle_endpoint")
         endpoint = EndpointKey(account, "group" if group else "private", native)
         if len(endpoint.key.encode()) > 1000:
             return self._terminal(cursor, account, dispatch.event_type, now, "invalid_lifecycle_endpoint")
         row = self._endpoint(cursor, endpoint, now)
         aliases = self._aliases(account, endpoint, dispatch.event_id, None)
-        duplicate = self._duplicate(cursor, account, aliases, now, event_type=dispatch.event_type, endpoint=endpoint)
+        duplicate = self._duplicate(
+            cursor, account, aliases, now, event_type=dispatch.event_type, endpoint=endpoint,
+            same_family=_same_event_family, matches_actor=_matches_actor,
+            admission=self.admitted, require_source=self._require_source,
+        )
         if duplicate is not None:
             return duplicate
         if dispatch.event_type in {"GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT"}:
@@ -619,7 +432,7 @@ class OfficialInboxStore(AccountEndpointStore):
                 inbox_id = self._insert(cursor, account, dispatch.event_type, now, endpoint=endpoint, endpoint_row=row,
                                         event_id=dispatch.event_id, status="processed", reason="lifecycle_no_change")
                 self._save_aliases(cursor, account, aliases, inbox_id, now)
-                return Acceptance("control", inbox_id, "lifecycle_no_change")
+                return shared_inbox.Acceptance("control", inbox_id, "lifecycle_no_change")
         elif dispatch.event_type.endswith("_MSG_REJECT"):
             cursor.execute("""UPDATE qq_official_endpoints SET proactive_state='denied',proactive_probe_attempt_id=NULL,proactive_probe_at=NULL,
                 updated_at=? WHERE endpoint_key=?""", (now, endpoint.key))
@@ -627,10 +440,10 @@ class OfficialInboxStore(AccountEndpointStore):
             cursor.execute("""UPDATE qq_official_endpoints SET proactive_state='allowed',proactive_probe_attempt_id=NULL,proactive_probe_at=NULL,
                 updated_at=? WHERE endpoint_key=?""", (now, endpoint.key))
         inbox_id = self._insert(cursor, account, dispatch.event_type, now, endpoint=endpoint, endpoint_row=row,
-                                event_id=dispatch.event_id if valid_identifier(dispatch.event_id) else None,
+                                event_id=dispatch.event_id if shared_inbox.valid_identifier(dispatch.event_id) else None,
                                 status="processed", reason="lifecycle_control")
         self._save_aliases(cursor, account, aliases, inbox_id, now)
-        return Acceptance("control", inbox_id, "lifecycle_control")
+        return shared_inbox.Acceptance("control", inbox_id, "lifecycle_control")
 
     def _rejoin_endpoint(self, cursor, endpoint, now):
         cursor.execute("""UPDATE qq_official_endpoints SET generation=generation+1,route_epoch=route_epoch+1,
@@ -643,15 +456,6 @@ class OfficialInboxStore(AccountEndpointStore):
                 capability_revision=capability_revision+1,binding_state=?,membership_state=?,proactive_state='unknown',updated_at=?
                 WHERE endpoint_key=?""", (binding_state, membership_state, now, endpoint.key))
         self._retire_evidence(cursor, endpoint.account.key, now, endpoint_key=endpoint.key)
-
-    def purge_terminal_payloads(self, token, *, now: int | None = None) -> int:
-        timestamp = int(self.clock()) if now is None else now
-        with self.transaction() as cursor:
-            self.epoch_guard(cursor, token)
-            cursor.execute("""UPDATE qq_official_inbound_events SET payload_json=NULL,updated_at=?
-                WHERE account_key=? AND payload_json IS NOT NULL AND payload_expires_at<=?
-                  AND status<>'pending'""", (timestamp, token.account_key, timestamp))
-            return max(cursor.rowcount, 0)
 
     @staticmethod
     def _retire_evidence(cursor, account_key, now, *, endpoint_key=None):
