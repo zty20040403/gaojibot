@@ -169,7 +169,7 @@ class OfficialRuntimeSenderIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_owner_code_never_bypasses_the_process_send_limit(self):
         slots = threading.BoundedSemaphore(1)
-        self.enterContext(patch('src.plugins.ai_chat.adapters.qq_official.sender._SEND_SLOTS', slots))
+        self.enterContext(patch('src.plugins.ai_chat.adapters.qq_official.sender._SLOTS.send', slots))
         async with verified_ready_platform() as fake:
             runtime = await self.open_runtime(fake)
             with slots:

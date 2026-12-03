@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.adapters.qq_official import sender as sender_module
+from src.plugins.ai_chat.platform_delivery import sender as pump_module
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.platform_delivery.lease import LeaseLost, assert_epoch
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
@@ -423,8 +424,8 @@ class OfficialSenderTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order,['TEST_GROUP','TEST_OTHER','TEST_GROUP'])
 
     async def test_full_sender_cannot_overtake_an_earlier_durable_row(self):
-        self.enterContext(patch.object(sender_module, '_SEND_SLOTS', threading.BoundedSemaphore(1)))
-        self.enterContext(patch.object(sender_module, '_WAIT_SLOTS', threading.BoundedSemaphore(3)))
+        self.enterContext(patch.object(sender_module._SLOTS, 'send', threading.BoundedSemaphore(1)))
+        self.enterContext(patch.object(sender_module._SLOTS, 'wait', threading.BoundedSemaphore(3)))
         peer = self.make_sender()
         self.addAsyncCleanup(peer.stop)
         await peer.recover()
@@ -446,7 +447,7 @@ class OfficialSenderTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(entered.wait(), 5)
             late = asyncio.create_task(peer.send_delivery(later))
             await self.eventually(lambda: submit.called)
-            with self.assertRaises(sender_module.SenderUnavailable):
+            with self.assertRaises(pump_module.SenderUnavailable):
                 await peer.send_delivery(earlier)
             self.assertFalse(peer._tasks)
             first.cancel()
@@ -468,7 +469,7 @@ class OfficialSenderTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.fake.received), 3)
 
     async def test_lease_loss_wakes_waiters_and_recovery_never_replays_unknown(self):
-        self.enterContext(patch.object(sender_module, '_SEND_SLOTS', threading.BoundedSemaphore(1)))
+        self.enterContext(patch.object(sender_module._SLOTS, 'send', threading.BoundedSemaphore(1)))
         active, spill = self.enqueue('TEST_ACTIVE'), self.enqueue('TEST_SPILL')
         entered = asyncio.Event()
 
@@ -538,7 +539,7 @@ class OfficialSenderTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(self.rest, 'prepare_send', side_effect=RuntimeError('TEST_SEND')) as prepare,
             patch.object(self.outbox, 'settle_send_error', side_effect=OSError('TEST_STORAGE')),
-            self.assertLogs(sender_module.__name__, 'ERROR') as logs,
+            self.assertLogs(pump_module.__name__, 'ERROR') as logs,
         ):
             await asyncio.wait_for(self.sender.run(), 5)
             await self.eventually(lambda: not self.sender._tasks)

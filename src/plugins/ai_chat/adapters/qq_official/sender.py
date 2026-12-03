@@ -1,12 +1,10 @@
-"""Ordered per-conversation sending with in-memory limits and explicit outcomes."""
+"""QQ wire sending, credentials and retry policy on the shared sender pump."""
 from __future__ import annotations
 import asyncio
-from functools import partial
 import logging
 from threading import BoundedSemaphore
 import time
 import traceback
-from weakref import WeakValueDictionary
 
 from src.plugins.ai_chat.billing_context import drain
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
@@ -14,44 +12,28 @@ from src.qq_official.errors import QQAPIError
 from .binding import BindingEffect
 from ...platform_delivery.lease import LeaseLost, assert_epoch
 from ...delivery_types import SendOutcome
+from ...platform_delivery.sender import SenderPump, SenderSlots, stored_outcome
 from .rate_limit import RateLimiter
 from .official_metrics import observe
 
 log = logging.getLogger(__name__)
 PASSIVE_UNAVAILABLE = 'proactive_disabled_no_reply_window'
 MAX_IN_FLIGHT = 32
-_SEND_SLOTS = BoundedSemaphore(MAX_IN_FLIGHT)
-_WAIT_SLOTS = BoundedSemaphore(64)
+_SLOTS = SenderSlots(MAX_IN_FLIGHT, BoundedSemaphore(MAX_IN_FLIGHT), BoundedSemaphore(64))
 
 
-class SenderUnavailable(RuntimeError):
-    """Local wait budget exhausted, not a durable delivery failure."""
-
-
-def _stored_outcome(row, delivery_id):
-    if row is None:
-        return SendOutcome('failed', 'delivery_not_found', delivery_id)
-    return SendOutcome(row['status'], row['wait_reason'] or '', delivery_id)
-
-
-class OfficialSender:
+class OfficialSender(SenderPump):
     def __init__(self, account, token, outbox, rest, ledger, *, database_calls, ensure_current,
                  journal=None, rate_gate=None, clock=time.monotonic, wall_clock=time.time,
                  sleep=asyncio.sleep, poll_seconds=0.5, request_timeout=30, observer=None):
-        self.account, self.token, self.outbox, self.rest = account, token, outbox, rest
-        self.ledger, self.journal = ledger, journal
-        self._calls, self.ensure_current = database_calls, ensure_current
+        super().__init__(account, token, outbox, ledger, slots=_SLOTS,
+            database_calls=database_calls, ensure_current=ensure_current,
+            journal=journal, poll_seconds=poll_seconds)
+        self.rest = rest
         self.clock, self.wall_clock, self.sleep = clock, wall_clock, sleep
         self.rate_gate = rate_gate or RateLimiter(clock=clock, sleep=sleep)
-        self.poll_seconds, self.request_timeout, self.observer = poll_seconds, request_timeout, observer
-        self._tasks, self._passive = {}, {}
-        self._endpoints = WeakValueDictionary()
-        self._receipts, self._unrecorded = set(), {}
-        self._wake, self._stopped, self._recover_lock = asyncio.Event(), asyncio.Event(), asyncio.Lock()
-        self._recovered = self._running = False
-
-    def wake(self):
-        self._wake.set()
+        self.request_timeout, self.observer = request_timeout, observer
+        self._passive = {}
 
     async def refresh_group_state(self, endpoint):
         if endpoint.kind != 'group':
@@ -86,104 +68,6 @@ class OfficialSender:
         for row in await self._calls(groups):
             await self.refresh_group_state(EndpointKey.parse(row['endpoint_key']))
 
-    async def _fence(self):
-        if self._stopped.is_set():
-            raise LeaseLost("Official sender stopped")
-        try:
-            await self.ensure_current()
-        except LeaseLost:
-            self._halt()
-            raise
-
-    async def recover(self):
-        async with self._recover_lock:
-            if not self._recovered:
-                await self._fence()
-                self._receipts.update(await self._calls(self.outbox.recover, self.token))
-                self._recovered = True
-            for delivery_id, (reservation, body) in tuple(self._unrecorded.items()):
-                receipt = await self._calls(self.outbox.capture_receipt, reservation, body)
-                self._receipts.add(receipt)
-                self._unrecorded.pop(delivery_id, None)
-            for receipt in tuple(self._receipts):
-                await self._calls(self.outbox.finalize, self.token, receipt, ledger=self.ledger, journal=self.journal)
-                self._receipts.discard(receipt)
-
-    async def _record(self, reservation, body):
-        self._unrecorded[reservation.delivery_id] = (reservation, body)
-        receipt = await self._calls(self.outbox.capture_receipt, reservation, body)
-        self._receipts.add(receipt)
-        self._unrecorded.pop(reservation.delivery_id, None)
-        result = await self._calls(self.outbox.finalize, self.token, receipt, ledger=self.ledger, journal=self.journal)
-        self._receipts.discard(receipt)
-        return result
-
-    def _submit(self, delivery_id):
-        if self._stopped.is_set():
-            raise LeaseLost("Official sender stopped")
-        if delivery_id in self._tasks:
-            return self._tasks[delivery_id]
-        if not _SEND_SLOTS.acquire(blocking=False):
-            return None
-        task = self._tasks[delivery_id] = asyncio.create_task(self._deliver(delivery_id))
-        task.add_done_callback(partial(self._finished, delivery_id))
-        return task
-
-    def _finished(self, delivery_id, task):
-        del self._tasks[delivery_id]
-        _SEND_SLOTS.release()
-        if not task.cancelled() and (error := task.exception()) and not isinstance(error, LeaseLost):
-            log.error('QQ send failed delivery=%s: %s %s', delivery_id, type(error).__name__,
-                ' > '.join(f'{f.name}:{f.lineno}' for f in traceback.extract_tb(error.__traceback__)[-4:]))
-
-    async def _deliver(self, delivery_id):
-        try:
-            if not self._recovered or self._unrecorded or self._receipts:
-                await self.recover()
-            row = await self._calls(self.outbox.dispatch_row, self.token, delivery_id)
-        except Exception:
-            self._halt()
-            raise
-        if row is None or row['status'] != 'pending':
-            return _stored_outcome(row, delivery_id)
-        if not row['dispatchable']:
-            return None
-        async with self._endpoints.setdefault(row['endpoint_key'], asyncio.Lock()):
-            try:
-                return await self._send(delivery_id)
-            except LeaseLost:
-                self._halt()
-                raise
-            except Exception as error:
-                # A platform response awaiting capture is evidence, not an unknown send.
-                if delivery_id in self._unrecorded:
-                    raise
-                try:
-                    await drain(asyncio.create_task(self._calls(self.outbox.settle_send_error, self.token, delivery_id)))
-                except Exception as settlement:
-                    self._halt()
-                    log.error('QQ send settlement failed delivery=%s: %s', delivery_id, type(settlement).__name__)
-                    raise error from settlement
-                raise
-
-    async def send_delivery(self, delivery_id):
-        if not _WAIT_SLOTS.acquire(blocking=False):
-            self.wake()
-            raise SenderUnavailable('QQ outbox wait capacity exhausted')
-        try:
-            while True:
-                task = self._submit(delivery_id)
-                if task is not None and (result := await asyncio.shield(task)) is not None:
-                    return result
-                await self._fence()
-                try:
-                    async with asyncio.timeout(self.poll_seconds):
-                        await self._stopped.wait()
-                except TimeoutError:
-                    pass
-        finally:
-            _WAIT_SLOTS.release()
-
     async def _credential(self, endpoint, route, *, proactive_only=False):
         if route['proactive_state'] != 'denied':
             return 'proactive', None, None
@@ -209,7 +93,7 @@ class OfficialSender:
             await self._fence()
             row = await self._calls(self.outbox.get, self.token, delivery_id)
             if row is None or row['status'] != 'pending':
-                return _stored_outcome(row, delivery_id)
+                return stored_outcome(row, delivery_id)
             endpoint = EndpointKey.parse(row['endpoint_key'])
             await self.rate_gate.acquire(endpoint)
             await self._fence()
@@ -297,39 +181,8 @@ class OfficialSender:
             if delay:
                 await self.sleep(delay)
 
-    async def run(self):
-        try:
-            while not self._stopped.is_set():
-                self._wake.clear()
-                await self._fence()
-                await self.recover()
-                self._running = not self._stopped.is_set()
-                due = await self._calls(self.outbox.list_due, self.token, limit=MAX_IN_FLIGHT)
-                for delivery_id in due:
-                    if self._stopped.is_set() or self._submit(delivery_id) is None:
-                        break
-                try:
-                    async with asyncio.timeout(self.poll_seconds):
-                        await self._wake.wait()
-                except TimeoutError:
-                    pass
-        finally:
-            await self.stop()
-
-    def _halt(self):
-        self._running = False
-        self._stopped.set()
-        self.wake()
-        for task in self._tasks.values():
-            if task is not asyncio.current_task() and not task.cancelling():
-                task.cancel()
-
-    async def stop(self):
-        self._halt()
-        await drain(asyncio.gather(*self._tasks.values(), return_exceptions=True))
-
     async def emit_binding(self, effect: BindingEffect):
-        if not _SEND_SLOTS.acquire(blocking=False):
+        if not _SLOTS.send.acquire(blocking=False):
             return 'failed'
         try:
             await self._fence()
@@ -345,4 +198,4 @@ class OfficialSender:
                 return 'failed' if error.accepted is False else 'unknown'
             return 'success'
         finally:
-            _SEND_SLOTS.release()
+            _SLOTS.send.release()
