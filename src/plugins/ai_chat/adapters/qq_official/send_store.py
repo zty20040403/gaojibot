@@ -1,7 +1,6 @@
 """Delivery records and receipt settlement used by the per-conversation sender."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 import json
 import time
 
@@ -9,14 +8,13 @@ from src.plugins.ai_chat.message_ir import MediaNode, MessageBody, TextNode, bod
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 
 from .binding import control_authorized, control_for_delivery
-from ...platform_delivery.identity_store import snapshot
 from .job_actions import delivery_current
 from ...platform_delivery.lease import assert_epoch
-from ...platform_delivery.outbox import OutboxStore, native_id, stored_body
+from ...platform_delivery.outbox import DEFAULT_MAX_WAIT_SECONDS, OutboxStore, native_id, stored_body
 from ...execution_control import MigrationDenied
-from .plans import DEFAULT_MAX_WAIT_SECONDS, enqueue_plan
+from .plans import enqueue_plan
 from .renderer import content_payload, render_plan, restore_plan
-from ...delivery_types import OutboxInvariantError, SendOutcome, SendReservation, digest, stable_json
+from ...delivery_types import OutboxInvariantError, digest, stable_json
 
 
 def quote_needed(cursor, row):
@@ -112,62 +110,30 @@ class OfficialSendStore(OutboxStore):
     def __init__(self, deliveries, *, admission, clock=time.time,
                  mention_authority=None, max_wait_seconds=DEFAULT_MAX_WAIT_SECONDS,
                  source_guard=None):
-        super().__init__(deliveries, clock=clock)
-        self.admission = admission
+        super().__init__(deliveries, admission=admission, clock=clock,
+                         max_wait_seconds=max_wait_seconds, source_guard=source_guard)
         self.mention_authority = mention_authority or (lambda cursor, endpoint: frozenset())
-        self.max_wait_seconds = max_wait_seconds
-        self.source_guard = source_guard
 
-    def enqueue(self, token, *, rendered, requester, logical_key, source_scope_key,
-                expires_at, purpose="final", source_native_message_id="",
-                source_canonical_message_id=None, turn_id=None,
-                transaction_cursor=None, control_reply_id=None, source_proof=None):
-        now = int(self.clock())
-        with (nullcontext(transaction_cursor) if transaction_cursor is not None else self.deliveries.transaction()) as cursor:
-            ref = enqueue_plan(cursor, token=token, rendered=rendered, requester=requester,
-                logical_key=logical_key, source_scope_key=source_scope_key, expires_at=expires_at, now=now,
-                purpose=purpose, source_native_message_id=source_native_message_id,
-                source_canonical_message_id=source_canonical_message_id, turn_id=turn_id,
-                admission=self.admission, control_reply_id=control_reply_id,
-                max_wait_seconds=self.max_wait_seconds,
-                source_guard=None if purpose == "progress" else self.source_guard,
-                source_proof=source_proof)
-        return ref
+    def _enqueue_plan(self, cursor, **request):
+        return enqueue_plan(cursor, **request)
 
-    def enqueue_media(self, token, *, endpoint, requester, filename, sha256, byte_size, mime,
-                      uploaded, logical_key, source_scope_key, expires_at, source_native_message_id="",
-                      source_canonical_message_id=None, turn_id=None, source_generation=None,
-                      purpose='requested_artifact', source_proof=None, job_request=None, transaction_cursor=None):
-        now = int(self.clock())
-        with (nullcontext(transaction_cursor) if transaction_cursor is not None else self.deliveries.transaction()) as cursor:
-            ref = enqueue_plan(cursor, token=token,
-                rendered=render_plan(MessageBody((TextNode(0, "文件：" + filename),)), endpoint),
-                requester=requester, logical_key=logical_key, source_scope_key=source_scope_key,
-                source_native_message_id=source_native_message_id or "",
-                source_canonical_message_id=source_canonical_message_id, turn_id=turn_id,
-                expires_at=expires_at, now=now, purpose=purpose,
-                admission=self.admission, max_wait_seconds=self.max_wait_seconds,
-                source_generation=source_generation,
-                source_guard=self.source_guard if purpose == 'unsolicited' else None,
-                source_proof=source_proof)
-            if not ref.created and job_request is not None:
-                plan = cursor.execute('SELECT manifest_json,manifest_digest FROM delivery_plans WHERE plan_id=?',
-                                      (ref.plan_id,)).fetchone()
-                if digest(plan['manifest_json']) != plan['manifest_digest'] or json.loads(plan['manifest_json']).get('job_request') != job_request:
-                    raise OutboxInvariantError('job_request_conflict')
-            if ref.created:
-                manifest_data = {"v": 1, "media": {"file_info": uploaded.file_info},
-                    "source_native_message_id": source_native_message_id or ""}
-                if job_request is not None:
-                    manifest_data['job_request'] = job_request
-                manifest = stable_json(manifest_data)
-                kind = "audio" if mime == "audio/silk" else "image" if mime.startswith("image/") else "file"
-                body = body_to_json(MessageBody((MediaNode(0, kind, name=filename, mime=mime,
-                    source_type="qq_official_file", raw_data={"sha256": sha256, "size": byte_size}),)))
-                cursor.execute("UPDATE delivery_plans SET manifest_json=?,manifest_digest=? WHERE plan_id=?",
-                               (manifest, digest(manifest), ref.plan_id))
-                cursor.execute("UPDATE deliveries SET body_json=? WHERE plan_id=?", (body, ref.plan_id))
-            return ref
+    def _render_media(self, endpoint, filename):
+        return render_plan(MessageBody((TextNode(0, "文件：" + filename),)), endpoint)
+
+    def _media_request_matches(self, manifest, job_request):
+        return json.loads(manifest).get('job_request') == job_request
+
+    def _media_content(self, *, uploaded, filename, sha256, byte_size, mime,
+                       source_native_message_id, job_request):
+        manifest_data = {"v": 1, "media": {"file_info": uploaded.file_info},
+            "source_native_message_id": source_native_message_id or ""}
+        if job_request is not None:
+            manifest_data['job_request'] = job_request
+        manifest = stable_json(manifest_data)
+        kind = "audio" if mime == "audio/silk" else "image" if mime.startswith("image/") else "file"
+        body = body_to_json(MessageBody((MediaNode(0, kind, name=filename, mime=mime,
+            source_type="qq_official_file", raw_data={"sha256": sha256, "size": byte_size}),)))
+        return manifest, body
 
     def _content(self, cursor, row, endpoint):
         plan = cursor.execute("SELECT * FROM delivery_plans WHERE plan_id=?", (row["plan_id"],)).fetchone()
@@ -253,71 +219,40 @@ class OfficialSendStore(OutboxStore):
             return reason is None, reason
         return None, None
 
-    def attempt_current(self, token, reservation):
-        return self.attempt_denial(token, reservation) is None
+    def _delivery_denial(self, cursor, token, row):
+        return self._vm_authorized(cursor, token, row)[1]
 
-    def attempt_denial(self, token, reservation):
-        with self.deliveries.transaction() as cursor:
-            assert_epoch(cursor, token)
-            row = cursor.execute("SELECT * FROM deliveries WHERE delivery_id=? AND account_key=?",
-                (reservation.delivery_id, token.account_key)).fetchone()
-            if row is None or row["current_attempt_id"] != reservation.attempt_id or row["status"] != "sending":
-                return "delivery_attempt_replaced"
-            if not self._conversation_permitted(cursor, row, token):
-                return "conversation_stopped_or_replaced"
-            return self._vm_authorized(cursor, token, row)[1]
+    def _prepare_target(self, cursor, token, row, now):
+        if row['payload_mode'] == 'ephemeral':
+            return self._finish(cursor, token, row, 'cancelled', 'retired_ephemeral_delivery', now)
+        endpoint = EndpointKey.parse(row["endpoint_key"])
+        actor = ActorKey.parse(row["requester_actor_key"])
+        route = cursor.execute("SELECT * FROM qq_official_endpoints WHERE endpoint_key=?", (endpoint.key,)).fetchone()
+        return endpoint, actor, route
 
-    def prepare(self, token, delivery_id, *, send_mode, msg_id=None, msg_seq=None):
-        now = int(self.clock())
-        with self.deliveries.transaction() as cursor:
-            assert_epoch(cursor, token)
-            row = cursor.execute("SELECT * FROM deliveries WHERE delivery_id=? AND account_key=? FOR UPDATE",
-                (delivery_id, token.account_key)).fetchone()
-            if row is None:
-                return SendOutcome("failed", "delivery_not_found", delivery_id)
-            if row["status"] != "pending":
-                return SendOutcome(row["status"], row["wait_reason"] or "", delivery_id)
-            if row['payload_mode'] == 'ephemeral':
-                return self._finish(cursor, token, row, 'cancelled', 'retired_ephemeral_delivery', now)
-            endpoint = EndpointKey.parse(row["endpoint_key"])
-            actor = ActorKey.parse(row["requester_actor_key"])
-            route = cursor.execute("SELECT * FROM qq_official_endpoints WHERE endpoint_key=?", (endpoint.key,)).fetchone()
-            if not self._conversation_permitted(cursor, row, token):
-                return self._finish(cursor, token, row, "cancelled", "conversation_stopped_or_replaced", now)
-            control = control_for_delivery(cursor, row)
-            vm_ok, vm_error = self._vm_authorized(cursor, token, row)
-            authorized = vm_ok if vm_ok is not None else (
-                control_authorized(cursor, control, endpoint, actor) if control else self.admission(cursor, endpoint, actor))
-            if not authorized or route["membership_state"] != "present" or route["binding_state"] == "revoked":
-                return self._finish(cursor, token, row, "failed", vm_error or "delivery_not_authorized", now)
-            if now >= row["expires_at"]:
-                return self._finish(cursor, token, row, "failed", "delivery_expired", now)
-            payload = self._content(cursor, row, endpoint)
-            if payload is None:
-                return self._finish(cursor, token, row, 'cancelled', 'retired_binding_preview', now)
-            if send_mode == "passive":
-                payload.update(msg_id=msg_id, msg_seq=msg_seq)
-            indexes = cursor.execute("""SELECT index_value,ambiguous FROM qq_official_message_indexes
+    def _prepare_authorized(self, cursor, token, row, endpoint, actor, route):
+        control = control_for_delivery(cursor, row)
+        vm_ok, vm_error = self._vm_authorized(cursor, token, row)
+        authorized = vm_ok if vm_ok is not None else (
+            control_authorized(cursor, control, endpoint, actor) if control else self.admission(cursor, endpoint, actor))
+        return (authorized and route["membership_state"] == "present" and route["binding_state"] != "revoked",
+                vm_error or "delivery_not_authorized")
+
+    def _prepare_payload(self, cursor, token, row, endpoint, now, *, send_mode, msg_id=None, msg_seq=None):
+        payload = self._content(cursor, row, endpoint)
+        if payload is None:
+            return self._finish(cursor, token, row, 'cancelled', 'retired_binding_preview', now)
+        if send_mode == "passive":
+            payload.update(msg_id=msg_id, msg_seq=msg_seq)
+        indexes = cursor.execute("""SELECT index_value,ambiguous FROM qq_official_message_indexes
                 WHERE endpoint_key=? AND native_message_id=? AND index_kind IN ('msg_idx','ref_idx')""",
-                (endpoint.key, row["reply_to_native_message_id"])).fetchall() if quote_needed(cursor, row) else []
-            if indexes and not any(r["ambiguous"] for r in indexes) and len({r["index_value"] for r in indexes}) == 1:
-                payload["message_reference"] = {"message_id": indexes[0]["index_value"]}
-            wire = stable_json(payload)
-            wire_digest = digest(wire)
-            author = snapshot(cursor, endpoint.account)
-            fields = dict(account_key=token.account_key, endpoint_key=endpoint.key, fencing_epoch=token.epoch,
-                endpoint_generation=row["endpoint_generation"], route_epoch=row["route_epoch"],
-                capability_revision=route["capability_revision"], bot_actor_key=author.bot_actor.key,
-                bot_identity_source=author.source, bot_identity_revision=author.revision, send_mode=send_mode,
-                window_id=None, msg_seq=msg_seq, window_charge_state="none", payload_mode=row["payload_mode"],
-                payload_digest=wire_digest, digest_scheme=row["digest_scheme"], digest_key_id=row["digest_key_id"],
-                wire_payload_json=wire, wire_storage_digest=None, send_by_at=now + 30)
-            claimed = self.begin_attempt(cursor, delivery_id, token=token, expected_attempts=row["attempts"],
-                                         fields=fields, now=now)
-            if claimed is None:
-                return SendOutcome("sending", "", delivery_id)
-            return SendReservation(delivery_id, claimed["current_attempt_id"], claimed["attempts"], token.epoch,
-                endpoint, wire, wire_digest, now + 30, row["payload_mode"])
+            (endpoint.key, row["reply_to_native_message_id"])).fetchall() if quote_needed(cursor, row) else []
+        if indexes and not any(r["ambiguous"] for r in indexes) and len({r["index_value"] for r in indexes}) == 1:
+            payload["message_reference"] = {"message_id": indexes[0]["index_value"]}
+        return stable_json(payload)
+
+    def _attempt_fields(self, *, send_mode, msg_id=None, msg_seq=None):
+        return dict(send_mode=send_mode, window_id=None, msg_seq=msg_seq, window_charge_state="none")
 
     def capture_receipt(self, reservation, body):
         return self.record_receipt(reservation, body["id"], (body.get("ext_info") or {}).get("ref_idx"))

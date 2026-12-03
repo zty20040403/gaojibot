@@ -6,6 +6,7 @@ receipt settlement and restart recovery.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import secrets
 import time
@@ -14,7 +15,8 @@ from src.plugins.ai_chat.conversation_scope import ConversationScope
 from src.plugins.ai_chat.message_ir import MessageBody, body_from_json, body_to_json
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 
-from ..delivery_types import OutboxInvariantError, SendOutcome, digest, stable_json
+from ..delivery_types import OutboxInvariantError, PlanRef, SendOutcome, SendReservation, digest, stable_json
+from .identity_store import snapshot
 from .lease import assert_epoch
 
 
@@ -41,9 +43,163 @@ def stored_body(delivery):
     return body
 
 
+PURPOSE_PRIORITIES = {
+    "final": 0,
+    "requested_artifact": 0,
+    "background_result": 10,
+    "progress": 20,
+    "unsolicited": 30,
+}
+DEFAULT_MAX_WAIT_SECONDS = 86400
+MAX_WAIT_SECONDS = 7 * 86400
+
+
+def validate_wait_limit(value: int) -> None:
+    if type(value) is not int or not 1 <= value <= MAX_WAIT_SECONDS:
+        raise OutboxInvariantError("invalid_wait_limit")
+
+
+def enqueue_plan(cursor, *, token, requester, logical_key, source_scope_key, expires_at, now,
+                 parts, authorize, freeze, conversation, purpose="final", source_native_message_id="",
+                 source_canonical_message_id=None, turn_id=None, admission=None, epoch_guard=assert_epoch,
+                 max_wait_seconds=DEFAULT_MAX_WAIT_SECONDS, source_guard=None, source_proof=None) -> PlanRef:
+    """Freeze and enqueue ordered parts; adapter callbacks use this transaction."""
+    epoch_guard(cursor, token)
+
+    def require_source(plan_id):
+        if source_guard is None:
+            return
+        plan = cursor.execute("SELECT * FROM delivery_plans WHERE plan_id=?", (plan_id,)).fetchone()
+        if source_guard(cursor, token=token, plan=plan, operation="enqueue",
+                        logical_key=logical_key, source_proof=source_proof, now=now) is not True:
+            raise OutboxInvariantError("delivery_source_unavailable")
+
+    validate_wait_limit(max_wait_seconds)
+    endpoint, bodies = parts()
+    if (not isinstance(requester, ActorKey) or not requester.matches_endpoint(endpoint)
+            or token.account_key != endpoint.account.key
+            or purpose not in PURPOSE_PRIORITIES or not callable(admission)
+            or not isinstance(logical_key, str) or not logical_key or len(logical_key.encode()) > 4096
+            or not isinstance(source_scope_key, str) or not 1 <= len(source_scope_key.encode()) <= 1000
+            or type(now) is not int or type(expires_at) is not int
+            or not 0 <= now < expires_at <= 2**63 - 1):
+        raise OutboxInvariantError("invalid_delivery_plan")
+    if expires_at - now > max_wait_seconds:
+        raise OutboxInvariantError("delivery_wait_limit_exceeded")
+    if (len(endpoint.account.key.encode()) > 512 or len(endpoint.key.encode()) > 1000
+            or len(requester.key.encode()) > 1280
+            or not isinstance(source_native_message_id, str)
+            or len(source_native_message_id.encode()) > 256):
+        raise OutboxInvariantError("invalid_delivery_namespace")
+    endpoint_row = cursor.execute("""SELECT * FROM qq_official_endpoints
+        WHERE account_key=? AND endpoint_key=? FOR UPDATE""", (token.account_key, endpoint.key)).fetchone()
+    if endpoint_row is None or EndpointKey.parse(endpoint_row["endpoint_key"]) != endpoint:
+        raise OutboxInvariantError("delivery_endpoint_unavailable")
+    authorization = authorize(cursor, endpoint, endpoint_row)
+    manifest, idem, part_keys, contents = freeze(authorization)
+    generation = conversation(cursor, endpoint, authorization)
+    immutable = dict(conversation_generation=generation,
+        account_key=token.account_key, endpoint_key=endpoint.key,
+        requester_actor_key=requester.key, source_scope_key=source_scope_key,
+        source_canonical_message_id=source_canonical_message_id, turn_id=turn_id,
+        endpoint_generation=endpoint_row["generation"], route_epoch=endpoint_row["route_epoch"],
+        capability_revision=endpoint_row["capability_revision"], purpose=purpose, payload_mode="persistent",
+        manifest_json=manifest, manifest_digest=digest(manifest), digest_scheme="sha256", digest_key_id=None,
+        part_count=len(bodies), expires_at=expires_at, priority=PURPOSE_PRIORITIES[purpose])
+    existing = cursor.execute("SELECT * FROM delivery_plans WHERE idempotency_key=?", (idem,)).fetchone()
+    if existing is not None:
+        rows = cursor.execute("SELECT delivery_id FROM deliveries WHERE plan_id=? ORDER BY part_index", (existing["plan_id"],)).fetchall()
+        require_source(existing["plan_id"])
+        return PlanRef(existing["plan_id"], tuple(r["delivery_id"] for r in rows), False)
+    plan_id = secrets.token_hex(16)
+    fields = {"plan_id": plan_id, "idempotency_key": idem, **immutable, "created_at": now}
+    cursor.execute("INSERT INTO delivery_plans (" + ",".join(fields) + ") VALUES (" + ",".join("?" for _ in fields) + ")", tuple(fields.values()))
+    delivery_ids = []
+    for i, body in enumerate(bodies):
+        part_idem = part_keys[i]
+        payload_digest = digest(stable_json(contents[i]))
+        fields = dict(idempotency_key=part_idem, source_scope_key=source_scope_key,
+            source_canonical_message_id=source_canonical_message_id, turn_id=turn_id,
+            target_platform=endpoint.account.platform, target_kind=endpoint.kind,
+            target_native_conversation_id=endpoint.native_conversation_id,
+            reply_to_native_message_id=source_native_message_id, body_json=body_to_json(body),
+            content_fingerprint=payload_digest, status="pending", attempts=0,
+            next_attempt_at=now, native_message_id="", last_error="", created_at=now, updated_at=now,
+            plan_id=plan_id, part_index=i, account_key=token.account_key, endpoint_key=endpoint.key,
+            requester_actor_key=requester.key, endpoint_generation=endpoint_row["generation"],
+            route_epoch=endpoint_row["route_epoch"], capability_revision=endpoint_row["capability_revision"],
+            purpose=purpose, payload_mode="persistent", variant="primary", payload_digest=payload_digest,
+            digest_scheme="sha256", digest_key_id=None, priority=PURPOSE_PRIORITIES[purpose], expires_at=expires_at)
+        row = cursor.execute("INSERT INTO deliveries (" + ",".join(fields) + ") VALUES (" + ",".join("?" for _ in fields) + ") RETURNING delivery_id", tuple(fields.values())).fetchone()
+        delivery_ids.append(row["delivery_id"])
+    require_source(plan_id)
+    return PlanRef(plan_id, tuple(delivery_ids), True)
+
+
 class OutboxStore:
-    def __init__(self, deliveries, *, clock=time.time):
+    def __init__(self, deliveries, *, admission, clock=time.time,
+                 max_wait_seconds=DEFAULT_MAX_WAIT_SECONDS, source_guard=None):
         self.deliveries, self.clock = deliveries, clock
+        self.admission, self.max_wait_seconds, self.source_guard = admission, max_wait_seconds, source_guard
+
+    def _enqueue_plan(self, cursor, **request):
+        raise NotImplementedError
+
+    def _render_media(self, endpoint, filename):
+        raise NotImplementedError
+
+    def _media_content(self, **media):
+        """Frozen platform manifest and canonical media body."""
+        raise NotImplementedError
+
+    def _media_request_matches(self, manifest, job_request):
+        raise NotImplementedError
+
+    def enqueue(self, token, *, rendered, requester, logical_key, source_scope_key,
+                expires_at, purpose="final", source_native_message_id="",
+                source_canonical_message_id=None, turn_id=None,
+                transaction_cursor=None, control_reply_id=None, source_proof=None):
+        now = int(self.clock())
+        with (nullcontext(transaction_cursor) if transaction_cursor is not None else self.deliveries.transaction()) as cursor:
+            ref = self._enqueue_plan(cursor, token=token, rendered=rendered, requester=requester,
+                logical_key=logical_key, source_scope_key=source_scope_key, expires_at=expires_at, now=now,
+                purpose=purpose, source_native_message_id=source_native_message_id,
+                source_canonical_message_id=source_canonical_message_id, turn_id=turn_id,
+                admission=self.admission, control_reply_id=control_reply_id,
+                max_wait_seconds=self.max_wait_seconds,
+                source_guard=None if purpose == "progress" else self.source_guard,
+                source_proof=source_proof)
+        return ref
+
+    def enqueue_media(self, token, *, endpoint, requester, filename, sha256, byte_size, mime,
+                      uploaded, logical_key, source_scope_key, expires_at, source_native_message_id="",
+                      source_canonical_message_id=None, turn_id=None, source_generation=None,
+                      purpose='requested_artifact', source_proof=None, job_request=None, transaction_cursor=None):
+        now = int(self.clock())
+        with (nullcontext(transaction_cursor) if transaction_cursor is not None else self.deliveries.transaction()) as cursor:
+            ref = self._enqueue_plan(cursor, token=token,
+                rendered=self._render_media(endpoint, filename),
+                requester=requester, logical_key=logical_key, source_scope_key=source_scope_key,
+                source_native_message_id=source_native_message_id or "",
+                source_canonical_message_id=source_canonical_message_id, turn_id=turn_id,
+                expires_at=expires_at, now=now, purpose=purpose,
+                admission=self.admission, max_wait_seconds=self.max_wait_seconds,
+                source_generation=source_generation,
+                source_guard=self.source_guard if purpose == 'unsolicited' else None,
+                source_proof=source_proof)
+            if not ref.created and job_request is not None:
+                plan = cursor.execute('SELECT manifest_json,manifest_digest FROM delivery_plans WHERE plan_id=?',
+                                      (ref.plan_id,)).fetchone()
+                if digest(plan['manifest_json']) != plan['manifest_digest'] or not self._media_request_matches(plan['manifest_json'], job_request):
+                    raise OutboxInvariantError('job_request_conflict')
+            if ref.created:
+                manifest, body = self._media_content(uploaded=uploaded, filename=filename, sha256=sha256,
+                    byte_size=byte_size, mime=mime, source_native_message_id=source_native_message_id,
+                    job_request=job_request)
+                cursor.execute("UPDATE delivery_plans SET manifest_json=?,manifest_digest=? WHERE plan_id=?",
+                               (manifest, digest(manifest), ref.plan_id))
+                cursor.execute("UPDATE deliveries SET body_json=? WHERE plan_id=?", (body, ref.plan_id))
+            return ref
 
     # Adapter hooks used while a receipt is applied to the ledger.
     def _projection(self, cursor, delivery) -> tuple[MessageBody, dict]:
@@ -73,6 +229,78 @@ class OutboxStore:
             current_attempt_id=?,wait_reason=NULL,last_error='',updated_at=? WHERE delivery_id=?""",
             (fields["attempt"], fields["send_by_at"], token.epoch, attempt["attempt_id"], now, delivery_id))
         return cursor.execute("SELECT * FROM deliveries WHERE delivery_id=?", (delivery_id,)).fetchone()
+
+    def attempt_current(self, token, reservation):
+        return self.attempt_denial(token, reservation) is None
+
+    def attempt_denial(self, token, reservation):
+        with self.deliveries.transaction() as cursor:
+            assert_epoch(cursor, token)
+            row = cursor.execute("SELECT * FROM deliveries WHERE delivery_id=? AND account_key=?",
+                (reservation.delivery_id, token.account_key)).fetchone()
+            if row is None or row["current_attempt_id"] != reservation.attempt_id or row["status"] != "sending":
+                return "delivery_attempt_replaced"
+            if not self._conversation_permitted(cursor, row, token):
+                return "conversation_stopped_or_replaced"
+            return self._delivery_denial(cursor, token, row)
+
+    def _conversation_permitted(self, cursor, row, token):
+        raise NotImplementedError
+
+    def _delivery_denial(self, cursor, token, row):
+        raise NotImplementedError
+
+    def _prepare_target(self, cursor, token, row, now):
+        raise NotImplementedError
+
+    def _prepare_authorized(self, cursor, token, row, endpoint, actor, route):
+        raise NotImplementedError
+
+    def _prepare_payload(self, cursor, token, row, endpoint, now, **platform):
+        raise NotImplementedError
+
+    def _attempt_fields(self, **platform):
+        raise NotImplementedError
+
+    def prepare(self, token, delivery_id, **platform):
+        now = int(self.clock())
+        with self.deliveries.transaction() as cursor:
+            assert_epoch(cursor, token)
+            row = cursor.execute("SELECT * FROM deliveries WHERE delivery_id=? AND account_key=? FOR UPDATE",
+                (delivery_id, token.account_key)).fetchone()
+            if row is None:
+                return SendOutcome("failed", "delivery_not_found", delivery_id)
+            if row["status"] != "pending":
+                return SendOutcome(row["status"], row["wait_reason"] or "", delivery_id)
+            target = self._prepare_target(cursor, token, row, now)
+            if isinstance(target, SendOutcome):
+                return target
+            endpoint, actor, route = target
+            if not self._conversation_permitted(cursor, row, token):
+                return self._finish(cursor, token, row, "cancelled", "conversation_stopped_or_replaced", now)
+            authorized, reason = self._prepare_authorized(cursor, token, row, endpoint, actor, route)
+            if not authorized:
+                return self._finish(cursor, token, row, "failed", reason, now)
+            if now >= row["expires_at"]:
+                return self._finish(cursor, token, row, "failed", "delivery_expired", now)
+            wire = self._prepare_payload(cursor, token, row, endpoint, now, **platform)
+            if isinstance(wire, SendOutcome):
+                return wire
+            wire_digest = digest(wire)
+            author = snapshot(cursor, endpoint.account)
+            fields = dict(account_key=token.account_key, endpoint_key=endpoint.key, fencing_epoch=token.epoch,
+                endpoint_generation=row["endpoint_generation"], route_epoch=row["route_epoch"],
+                capability_revision=route["capability_revision"], bot_actor_key=author.bot_actor.key,
+                bot_identity_source=author.source, bot_identity_revision=author.revision, **self._attempt_fields(**platform),
+                payload_mode=row["payload_mode"],
+                payload_digest=wire_digest, digest_scheme=row["digest_scheme"], digest_key_id=row["digest_key_id"],
+                wire_payload_json=wire, wire_storage_digest=None, send_by_at=now + 30)
+            claimed = self.begin_attempt(cursor, delivery_id, token=token, expected_attempts=row["attempts"],
+                                         fields=fields, now=now)
+            if claimed is None:
+                return SendOutcome("sending", "", delivery_id)
+            return SendReservation(delivery_id, claimed["current_attempt_id"], claimed["attempts"], token.epoch,
+                endpoint, wire, wire_digest, now + 30, row["payload_mode"])
 
     def list_due(self, token, *, limit=100):
         now = int(self.clock())
