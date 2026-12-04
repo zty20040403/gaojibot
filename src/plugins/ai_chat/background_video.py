@@ -6,7 +6,7 @@ import math
 import re
 import time
 
-from .adapters.qq_official.media_refs import LedgerMediaResolver
+from .application.media_refs import LedgerMediaResolver
 from .media.types import MediaRef, MediaDenied, bounded_text
 from .execution_control import guarded_wait
 from .message_ir import MediaNode, body_from_json, body_to_json, render_prompt_text

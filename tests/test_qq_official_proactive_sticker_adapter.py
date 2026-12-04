@@ -33,7 +33,7 @@ class StickerAdapterTests(unittest.IsolatedAsyncioTestCase):
             if handle == 'media#1':
                 raise MediaDenied('sticker_content_unavailable')
             return b'image', 'sticker.png', SimpleNamespace(handle=handle)
-        with patch('src.plugins.ai_chat.adapters.qq_official.media_runtime._verified_sticker', verified):
+        with patch.object(service, 'verify_sticker', verified):
             self.assertEqual((await service.unsolicited_sticker('happy', 'ep', 'actor'))[2].handle, 'media#2')
         service.config = MediaConfig(stickers=False)
         with self.assertRaises(MediaDenied):

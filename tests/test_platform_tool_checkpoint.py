@@ -98,8 +98,9 @@ class PlatformToolCheckpointTests(unittest.IsolatedAsyncioTestCase):
                 mime_type='image/png', storage_path='unused', summary='hello', emotions=()))
         files = SimpleNamespace(transaction=lambda: nullcontext(object()), _account=lambda *_: None,
                                 _route=lambda *_: True)
+        from src.plugins.ai_chat.adapters.qq_official.media_runtime import _verified_sticker
         service = SimpleNamespace(runtime=SimpleNamespace(_calls=calls, services=AccountServices(file_service=files)),
-                                  app=SimpleNamespace(media_library=library))
+                                  app=SimpleNamespace(media_library=library), verify_sticker=_verified_sticker)
 
         def session():
             media = MediaSession.__new__(MediaSession)

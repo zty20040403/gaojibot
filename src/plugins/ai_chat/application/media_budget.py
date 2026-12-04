@@ -4,7 +4,7 @@ An uncertain provider call retains its conservative input/output bounds. Known
 usage only settles this exact internal reservation; it cannot authorize another
 call. No database transaction spans provider I/O and no new queue is created.
 """
-from ...media.types import MediaDenied
+from ..media.types import MediaDenied
 
 
 class OCRUsage:
