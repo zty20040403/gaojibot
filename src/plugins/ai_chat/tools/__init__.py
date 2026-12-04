@@ -1,4 +1,4 @@
-"""One capability-aware catalog for official QQ turns."""
+"""One capability-aware catalog for account-bound turns."""
 
 from functools import cache
 
@@ -34,8 +34,9 @@ def neutral_registry_for(context: ToolContext) -> ToolRegistry:
     """Catalog for an actual structured inbound, with fail-closed gates."""
     if structured_tool_source(context) is None or context.platform is None:
         raise ValueError("neutral tool registry requires inbound and platform")
-    from ..adapters.qq_official.media_tools import media_registry
-    return media_registry(_base_registry(), context)
+    session = getattr(context.platform, 'media_session', None)
+    registry = _base_registry()
+    return session.register_tools(registry, context) if session is not None else registry
 
 
 registry_for = neutral_registry_for

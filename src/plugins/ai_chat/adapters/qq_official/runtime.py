@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
+from functools import partial
 import inspect
 import hashlib
 import logging
@@ -201,6 +202,9 @@ class OfficialRuntime:
                 private_policy=self.loaded.private_policy, private_allowed_openids=self.loaded.private_allowed_openids,
                 payload_retention_hours=self.loaded.payload_retention_hours, ledger=self.ledger)
             await self._calls(self.store.ensure_account, self.loaded.account)
+            from .tool_authority import host_owner, group_login_allowed
+            self.services.host_owner = partial(host_owner, self.store)
+            self.services.group_login_allowed = partial(group_login_allowed, self.store)
             from .mentions import endpoint_mention_authority
             self.outbox = OfficialSendStore(self.deliveries, admission=self.store.admitted,
                 mention_authority=endpoint_mention_authority,

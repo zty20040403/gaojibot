@@ -5,6 +5,8 @@ from io import BytesIO
 import json
 import struct
 from types import SimpleNamespace
+from functools import partial
+from src.plugins.ai_chat.adapters.qq_official.tool_authority import host_owner
 from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -75,7 +77,7 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         store = MagicMock()
         store.authority = OwnerAuthority(account=ACCOUNT, owner_c2c_ids=('TEST_OWNER',))
         self.app = SimpleNamespace(settings=SETTINGS,
-                                   accounts={ACCOUNT.key: AccountRuntime(SimpleNamespace(store=store), None, AccountServices())},
+                                   accounts={ACCOUNT.key: AccountRuntime(SimpleNamespace(store=store), None, AccountServices(host_owner=partial(host_owner, store)))},
                                    voice_calls=self.links, db_call=db_call)
         self.sender = Mock(spec=ProgressEmitter, say=AsyncMock(return_value={'ok': True}))
 

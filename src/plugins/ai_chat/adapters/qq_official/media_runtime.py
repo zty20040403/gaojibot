@@ -101,6 +101,13 @@ class OfficialMediaService:
 
 
 class MediaSession:
+    sendable_stickers = IMAGE_MIMES
+
+    def register_tools(self, registry, context):
+        from .media_tools import NAMES, definition
+        from ...tools.media import media_registry
+        return media_registry(registry, context, names=NAMES, definition=definition)
+
     def __init__(self, service, inbound, platform):
         self.service, self.inbound, self.platform = service, inbound, platform
         self.pending_text = []
@@ -342,7 +349,7 @@ class MediaSession:
                 'message':'表情包已选好，会跟在这条回复后面发出。被问起时按 summary 描述这张图。'}
 
     async def take_sticker_marker(self, turn, answer):
-        from .media_tools import take_sticker_marker
+        from ...tools.media import take_sticker_marker
         return await take_sticker_marker(self, turn, answer)
 
     def finish(self, answer):

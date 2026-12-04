@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from functools import partial
 import json
 from pathlib import Path
 import subprocess
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from src.plugins.ai_chat import browser_takeover as takeover
 from src.plugins.ai_chat.adapters.qq_official.progress import ProgressEmitter
+from src.plugins.ai_chat.adapters.qq_official.tool_authority import group_login_allowed
 from src.plugins.ai_chat.application.owned_sandbox import OwnedSandboxExecutor
 from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.message_ir import MessageBody
@@ -48,6 +50,7 @@ class TakeoverToolTests(unittest.IsolatedAsyncioTestCase):
             entry = AccountRuntime(SimpleNamespace(store=MagicMock()), None, AccountServices())
             app.accounts = {endpoint.account.key: entry}
             entry.adapter.store.authority.owner_for_actor.return_value = None
+            entry.services.group_login_allowed = partial(group_login_allowed, entry.adapter.store)
         return TurnState(ToolContext(SimpleNamespace(context=app), inbound=inbound, platform=platform,
                                      agent_executor=executor, capabilities=frozenset({'sandbox'})))
 
@@ -75,7 +78,7 @@ class TakeoverToolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_member_cannot_claim_group_login_authority(self):
         turn = self.turn('group', 'TEST_GROUP', 's000003')
-        with patch('src.plugins.ai_chat.tools.browser_takeover.source_role', return_value='member') as role:
+        with patch('src.plugins.ai_chat.adapters.qq_official.tool_authority.source_role', return_value='member') as role:
             result = await neutral_registry_for(turn.context).execute(turn, 'browser_takeover', {'role': 'admin'})
         self.assertFalse(json.loads(result)['ok'])
         self.assertEqual(role.call_args.args[1:], (turn.context.inbound.endpoint, turn.context.inbound.actor, 7))
@@ -91,7 +94,7 @@ class TakeoverToolTests(unittest.IsolatedAsyncioTestCase):
                 turn.context.app.accounts[turn.context.inbound.endpoint.account.key].adapter.store.authority.owner_for_actor.return_value = 'TEST_HOST_OWNER'
             registry = neutral_registry_for(turn.context)
             self.assertIn('browser_takeover', [d['function']['name'] for d in registry.definitions(turn.context)])
-            with patch('src.plugins.ai_chat.tools.browser_takeover.source_role', return_value=role):
+            with patch('src.plugins.ai_chat.adapters.qq_official.tool_authority.source_role', return_value=role):
                 result = await registry.execute(turn, 'browser_takeover', {'sid': 's000009'})
             self.assertEqual(json.loads(result), {'ok': True, 'status': 'enqueued'})
             turn.agent_executor.sandbox_manager.list.assert_awaited_once_with(turn.agent_executor.owner)

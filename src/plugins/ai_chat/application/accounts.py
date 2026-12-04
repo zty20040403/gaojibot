@@ -12,6 +12,8 @@ class AccountServices:
     file_service: Any = None
     media_service: Any = None
     vm_session: Any = None
+    host_owner: Any = None
+    group_login_allowed: Any = None
 
 
 @dataclass

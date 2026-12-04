@@ -1,5 +1,4 @@
 """Deliver the bearer link via the bound QQ port, not the model or guest."""
-from ..adapters.qq_official.message_roles import source_role
 from ..browser_takeover import current_url
 from . import owned_sandbox, progress
 from .registry import FunctionTool
@@ -13,11 +12,8 @@ def enabled(context):
 
 def group_login_allowed(context):
     source = context.inbound
-    store = context.app.accounts[source.endpoint.account.key].adapter.store
     canonical = context.platform.execution.handle.canonical_message_id
-    with store.transaction() as cursor:
-        role = source_role(cursor, source.endpoint, source.actor, canonical, now=int(store.clock()))
-        return role in {'owner', 'admin'} or store.authority.owner_for_actor(cursor, source.endpoint, source.actor) is not None
+    return context.app.accounts[source.endpoint.account.key].services.group_login_allowed(source, canonical)
 
 
 async def execute(turn, arguments):

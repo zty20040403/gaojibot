@@ -12,9 +12,7 @@ def enabled(context):
 
 def is_owner(context):
     source = context.inbound
-    store = context.app.accounts[source.endpoint.account.key].adapter.store
-    with store.transaction() as cursor:
-        return store.authority.owner_for_actor(cursor, source.endpoint, source.actor) is not None
+    return context.app.accounts[source.endpoint.account.key].services.host_owner(source)
 
 
 async def execute(turn, arguments):

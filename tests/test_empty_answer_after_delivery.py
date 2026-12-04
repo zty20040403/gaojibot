@@ -10,7 +10,12 @@ from unittest.mock import AsyncMock, Mock
 
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.media.types import MediaDenied
-from src.plugins.ai_chat.adapters.qq_official.media_tools import media_registry
+from src.plugins.ai_chat.adapters.qq_official.media_tools import NAMES, definition
+from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaSession
+from src.plugins.ai_chat.tools.media import media_registry as register_media
+from functools import partial
+
+media_registry = partial(register_media, names=NAMES, definition=definition)
 from src.plugins.ai_chat.adapters.qq_official.progress import ProgressEmitter
 from src.plugins.ai_chat.application import ChatFailure
 from src.plugins.ai_chat.application.owned_sandbox import OwnedSandboxExecutor
@@ -55,6 +60,9 @@ class EmptyAnswerAfterDeliveryTests(unittest.IsolatedAsyncioTestCase):
         async def _media_factory(_inbound, _platform):
             return media_session
 
+        if media_session is not None:
+            media_session.register_tools = partial(MediaSession.register_tools, media_session)
+            media_session.sendable_stickers = MediaSession.sendable_stickers
         return PlatformChatService(
             self.app,
             scope_enabled=lambda _: True,
