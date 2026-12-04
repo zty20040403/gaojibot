@@ -55,12 +55,15 @@ def create_router(context):
         finally:
             cursor.close(); connection.close()
 
-    def runtime():
-        current = services.official_runtime() if callable(services.official_runtime) else None
-        lifecycle = getattr(getattr(current,'agent_service',None),'vm_lifecycle',None)
-        return current,None if lifecycle is None or lifecycle.closed else lifecycle.browser
+    def browser_for(current):
+        lifecycle = getattr(current.services.agent_service,'vm_lifecycle',None) if current is not None else None
+        return None if lifecycle is None or lifecycle.closed else lifecycle.browser
 
-    def authority(request, account, current, *, version=None):
+    def runtime(endpoint):
+        current = services.accounts.get(endpoint.account.key) if endpoint is not None else None
+        return current,browser_for(current)
+
+    def authority(request, account, endpoint, current, *, version=None):
         cookie = request.cookies.get(SESSION_COOKIE,'')
         def checked(cursor):
             try:
@@ -68,7 +71,7 @@ def create_router(context):
             except SecurityError:
                 raise PermissionError('browser_admin_session_revoked') from None
             if (live['role']!='admin' or live['account_id']!=account['account_id'] or live['version']!=account['version']
-                    or services.official_runtime() is not current):
+                    or services.accounts.get(endpoint.account.key) is not current):
                 raise PermissionError('browser_admin_changed')
             if version is not None:
                 row = cursor.execute("SELECT version FROM admin_resource_versions WHERE resource_key='browser'").fetchone()
@@ -105,16 +108,17 @@ def create_router(context):
             return context.versioned('browser',dict(available=False,snapshot=None,recent=[]))
         endpoint = parse_endpoint(endpoint_key) if endpoint_key else None
         version,recent = await asyncio.to_thread(read,endpoint)
-        current,browser = runtime()
+        current,browser = runtime(endpoint)
         result = None
         if endpoint is not None and browser is not None:
             try:
-                result = await browser.snapshot(endpoint,authorize=authority(request,account,current,version=version))
+                result = await browser.snapshot(endpoint,authorize=authority(request,account,endpoint,current,version=version))
             except PermissionError:
                 raise HTTPException(409,'会话、登录或浏览器配置已改变，请刷新') from None
             except BrowserUnavailable:
                 raise HTTPException(503,'无法读取浏览器状态；未开机或清理资料') from None
-        return dict(available=browser is not None,snapshot=result,recent=recent,
+        available = browser is not None if endpoint is not None else any(browser_for(item) is not None for item in services.accounts.values())
+        return dict(available=available,snapshot=result,recent=recent,
             api_version='v1',resource='browser',resource_version=version)
 
     @router.post('/api/conversations/browser/clear')
@@ -123,10 +127,10 @@ def create_router(context):
         if info.expected_version is None:
             raise HTTPException(428,'请刷新浏览器状态并提供 If-Match')
         endpoint = parse_endpoint(selection.endpoint_key)
-        current,browser = runtime()
+        current,browser = runtime(endpoint)
         if browser is None:
             raise HTTPException(503,'会话 VM 运行时不可用，未发起清理')
-        checked = authority(request,account,current)
+        checked = authority(request,account,endpoint,current)
         identifier = uuid4().hex
         pending = dict(operation_id=identifier,state='unknown',error_code='result_not_confirmed')
         def begin():

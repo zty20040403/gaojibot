@@ -3,6 +3,7 @@ from datetime import datetime
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+from src.plugins.ai_chat.application.accounts import AccountServices
 import unittest
 from unittest.mock import patch
 
@@ -109,7 +110,7 @@ class ScheduledTurnTests(unittest.IsolatedAsyncioTestCase):
             jobs=f.jobs,
             _calls=db_calls,
             sender=None,
-            file_service=None,
+            services=AccountServices(),
             store=SimpleNamespace(transaction=f.tx, admitted=f.admission, clock=lambda: f.now),
             outbox=OfficialSendStore(deliveries, admission=f.admission, clock=lambda: f.now),
         )

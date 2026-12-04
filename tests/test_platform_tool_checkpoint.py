@@ -3,6 +3,7 @@ import json
 from contextlib import nullcontext
 from copy import deepcopy
 from types import SimpleNamespace
+from src.plugins.ai_chat.application.accounts import AccountServices
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -97,7 +98,7 @@ class PlatformToolCheckpointTests(unittest.IsolatedAsyncioTestCase):
                 mime_type='image/png', storage_path='unused', summary='hello', emotions=()))
         files = SimpleNamespace(transaction=lambda: nullcontext(object()), _account=lambda *_: None,
                                 _route=lambda *_: True)
-        service = SimpleNamespace(runtime=SimpleNamespace(_calls=calls, file_service=files),
+        service = SimpleNamespace(runtime=SimpleNamespace(_calls=calls, services=AccountServices(file_service=files)),
                                   app=SimpleNamespace(media_library=library))
 
         def session():

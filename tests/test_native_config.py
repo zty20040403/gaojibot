@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from src.plugins.ai_chat.adapters.qq_official import turns
+from src.plugins.ai_chat.application.accounts import AccountServices
 from tests import qq_official_turn_fixture as base
 
 
@@ -26,7 +27,7 @@ class NativeConfigTests(unittest.IsolatedAsyncioTestCase):
             (json.dumps(raw),self.f.now-1 if expired else self.f.now+86400,text,self.f.inbox))
         app = SimpleNamespace(settings=SimpleNamespace(sandbox_operations_owners=()), running_tasks=self.tasks,model_preferences=object(),reasoning_preferences=object(),usage_store=None,
             vision_worker=object() if available else None,media_library=object() if available else None)
-        runtime = SimpleNamespace(agent_service=None,store=SimpleNamespace(admitted=self.f.admission,clock=lambda:self.f.now,
+        runtime = SimpleNamespace(services=AccountServices(),store=SimpleNamespace(admitted=self.f.admission,clock=lambda:self.f.now,
             authority=SimpleNamespace(configured_owner=lambda actor: None,owner_for_actor=lambda *_:object() if owner else None)),deliveries=self.deliveries,
             outbox=self.outbox,journal=self.journal,_calls=self.calls,_lease_calls=self.lease_calls,sender=None,_token=self.f.token,_gateway=SimpleNamespace(state='ready'),
             loaded=SimpleNamespace(account=self.f.account,credentials=object(),delivery=SimpleNamespace(turn_policy=lambda:None)))

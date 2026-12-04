@@ -22,6 +22,7 @@ from src.qq_official.http import RestClient
 from src.qq_official.errors import QQAPIError
 from src.qq_official.token import TokenManager
 
+from ...application.accounts import AccountServices
 from .authority import OwnerAuthority
 from .binding import BindingReducer
 from .config import OfficialConfig
@@ -107,7 +108,8 @@ class OfficialRuntime:
                  lease_factory=DedicatedAccountLease, probe_seconds: float = 1,
                  retry_seconds: float = 2, allow_test_server: bool = False,
                  application=None, turn_consumer_factory=None, file_services_factory=None,
-                 migration_factory=None, media_factory=None, background_factory=None):
+                 migration_factory=None, media_factory=None, background_factory=None, services=None,
+                 on_initialized=None):
         self.config, self.database, self.logger = config, database, logger
         self.observer = None
         if config.enabled:
@@ -120,14 +122,13 @@ class OfficialRuntime:
         self.retry_seconds = min(max(retry_seconds, 0.01), 60)
         self.allow_test_server = allow_test_server
         self.application, self.turn_consumer_factory = application, turn_consumer_factory
-        self.migration_factory, self.migration_service = migration_factory, None
-        self.background_factory, self.background_service = background_factory, None
+        self.services = services or AccountServices()
+        self.on_initialized = on_initialized
+        self.migration_factory = migration_factory
+        self.background_factory = background_factory
         self.media_factory = media_factory
-        self.media_service = None
         self.file_services_factory = file_services_factory
-        self.file_service = None
         self.turn_consumer = None
-        self.agent_service = None
         self.ledger = ledger
         self._owns_ledger = ledger is None
         self.journal = journal
@@ -212,14 +213,20 @@ class OfficialRuntime:
             return False
         self._started = True
         self.state, self.reason = "starting", "waiting_for_lease"
+        if self.on_initialized is not None:
+            self.on_initialized(self)
         self._supervisor.start(account_job_kind("ingest", self.loaded.account.key), self._run)
         return True
+
+    def register_diagnostics(self, app, account):
+        from .observability import register_official_http
+        return register_official_http(app, account)
 
     def status(self) -> dict:
         # No raw account, session, URL, credential, binding effect or DB exception.
         return {"state": self.state, "reason": self.reason, "started": self._started,
                 "turn_execution_connected": self.turn_consumer is not None,
-                "background_agent_connected": self.agent_service is not None,
+                "background_agent_connected": self.services.agent_service is not None,
                 "binding_transport_connected": self.binding_sender is not None or self.sender is not None,
                 "durable_sender_connected": self.sender is not None}
 
@@ -284,7 +291,7 @@ class OfficialRuntime:
                     self._gateway = None
                     self.sender = None
                     self.turn_consumer = None
-                    self.agent_service = None
+                    self.services.agent_service = None
                     self.conversation_tasks = None
                     self.active_conversation_turns = {}
                     self.wake_proactive_turn = None
@@ -546,13 +553,13 @@ class OfficialRuntime:
                         raise
                     observe(self.observer, 'cleanup', 'completed', count=deleted)
                     next_purge = loop.time() + 60
-                if self.agent_service is not None and loop.time() >= next_result_scan:
-                    await self.agent_service.reconcile()
+                if self.services.agent_service is not None and loop.time() >= next_result_scan:
+                    await self.services.agent_service.reconcile()
                     next_result_scan = loop.time() + 5
-                if self.migration_service is not None:
-                    await self.migration_service.maintain()
-                if self.file_service is not None and loop.time() >= next_file_scan:
-                    await self.file_service.maintain()
+                if self.services.vm_session is not None:
+                    await self.services.vm_session.maintain()
+                if self.services.file_service is not None and loop.time() >= next_file_scan:
+                    await self.services.file_service.maintain()
                     next_file_scan = loop.time() + 30
                 await asyncio.sleep(self.probe_seconds)
 
@@ -577,10 +584,10 @@ class OfficialRuntime:
                         try:
                             await migration.close()
                         finally:
-                            self.migration_service = None
+                            self.services.vm_session = None
                     resources.push_async_callback(close_migration)
                     await self._calls(migration.attach)
-                    self.migration_service = migration
+                    self.services.vm_session = migration
             rest = getattr(gateway, "rest_client", None)
             if isinstance(rest, RestClient):
                 from .sender import OfficialSender
@@ -592,24 +599,24 @@ class OfficialRuntime:
             if self.file_services_factory is not None and isinstance(rest, RestClient):
                 service = await self._optional_feature('files', self.file_services_factory, self, token, rest)
                 if service is not None:
-                    self.file_service = service
+                    self.services.file_service = service
 
                     async def close_files():
                         try:
                             await service.close()
                         finally:
-                            self.file_service = None
+                            self.services.file_service = None
 
                     resources.push_async_callback(close_files)
             if self.media_factory is not None:
                 media = await self._optional_feature('media', self.media_factory, self, token)
-                self.media_service = media
+                self.services.media_service = media
                 if media is not None:
                     async def close_media():
                         try:
                             await media.close()
                         finally:
-                            self.media_service = None
+                            self.services.media_service = None
                     resources.push_async_callback(close_media)
             background = (await self._optional_feature('background', self.background_factory, self, token)
                 if self.background_factory is not None else None)
@@ -617,24 +624,24 @@ class OfficialRuntime:
                 from .native_background import NativeBackgroundService
                 background = NativeBackgroundService(runtime=self, token=token)
                 background.attach()
-            self.background_service = background
+            self.services.background_service = background
             async def close_background():
                 try:
                     await background.close()
                 finally:
-                    self.background_service = None
+                    self.services.background_service = None
             resources.push_async_callback(close_background)
             factory = self.turn_consumer_factory
             agent_worker = None
             if self.application is not None:
                 from .background_agents import OfficialBackgroundAgents
-                self.agent_service = OfficialBackgroundAgents(self, token, self.application)
-                resources.push_async_callback(self.agent_service.close)
-                await self._calls(self.agent_service.store.recover, token.account_key)
-                await self.agent_service.start()
+                self.services.agent_service = OfficialBackgroundAgents(self, token, self.application)
+                resources.push_async_callback(self.services.agent_service.close)
+                await self._calls(self.services.agent_service.store.recover, token.account_key)
+                await self.services.agent_service.start()
                 agent_worker = DurableJobWorker(self.jobs, logger=self.logger, poll_seconds=1,
                     concurrency=3, per_scope_limit=3, database_calls=self._calls)
-                agent_worker.register(account_job_kind("agent", self.loaded.account.key), self.agent_service.execute)
+                agent_worker.register(account_job_kind("agent", self.loaded.account.key), self.services.agent_service.execute)
             if factory is None and self.application is not None:
                 from .turns import build_turn_consumer
                 factory = lambda current, lease_token: build_turn_consumer(current, lease_token, self.application)
@@ -680,7 +687,7 @@ class OfficialRuntime:
                     self._message_gap_at = gateway.message_gap_at
                     self.sender = None
                     self.turn_consumer = None
-                    self.agent_service = None
+                    self.services.agent_service = None
 
     def _recover_interrupted_turns(self, token):
         from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey

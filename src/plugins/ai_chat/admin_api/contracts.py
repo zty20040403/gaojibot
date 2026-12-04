@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.bot_security.store import SecurityStore
+from ..application.accounts import AccountRuntime
 
 
 
@@ -41,9 +42,7 @@ class AdminServices:
     database: Any = None
     telemetry: Any = None
     console_store: SecurityStore | None = None
-    official_file_service: Any = None  # Live host getter; never a request-supplied route.
-    official_observability: Any = None  # Live host getter; read-only aggregate diagnostics.
-    official_runtime: Any = None  # Live host getter for committed control notifications.
+    accounts: dict[str, AccountRuntime] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

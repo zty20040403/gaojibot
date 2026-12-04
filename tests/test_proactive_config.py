@@ -65,7 +65,7 @@ class ProactiveConfigTests(base.OfficialTurnFixture, unittest.IsolatedAsyncioTes
                 disabled = await topic('TEST_DISABLED')
                 configure(True)
                 with runtime.store.transaction() as cursor,self.assertRaises(MigrationDenied):
-                    runtime.background_service.proactive._load(cursor,disabled)
+                    runtime.services.background_service.proactive._load(cursor,disabled)
                 self.assertEqual(model.call_count,0)
                 pending = await topic('TEST_INFLIGHT')
                 await asyncio.wait_for(entered.wait(),20)
@@ -81,7 +81,7 @@ class ProactiveConfigTests(base.OfficialTurnFixture, unittest.IsolatedAsyncioTes
                 configure(False); configure(True)
                 with runtime.store.transaction() as cursor:
                     with self.assertRaises(MigrationDenied):
-                        runtime.background_service.proactive._load(cursor,fresh)
+                        runtime.services.background_service.proactive._load(cursor,fresh)
                 # Policy changes cannot erase a real accepted platform receipt.
                 self.assertEqual(self.query('SELECT status FROM deliveries')[0]['status'],'committed')
                 await runtime.stop()

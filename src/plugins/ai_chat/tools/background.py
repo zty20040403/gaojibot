@@ -14,7 +14,7 @@ def definition(name, description, properties, required=()):
 
 
 def service(context):
-    return getattr(getattr(context.app, 'official_runtime', None), 'agent_service', None)
+    return getattr(getattr(context.platform, 'application_services', None), 'agent_service', None)
 
 
 def enabled(context):

@@ -101,15 +101,14 @@ class HostConfiguration:
         if not path:return None
         return _optional('host_configuration',lambda:cls.parse(_read_secret(path,None)))
 
-    def build(self,context,runtime,*,file_link_ttl_seconds=3600):
+    def build(self,context,*,file_link_ttl_seconds=3600):
         config=self
         if self.proactive_profile is not None and _optional(
                 'proactive',lambda:context.model_catalog.resolve(self.proactive_profile)) is None:
             config=replace(config,proactive=None)
         service=HostServices(database=context.database,transaction=context.delivery_store.transaction,
             database_calls=context.db_call)
-        context.official_host=ConfiguredHost(config,context,service)
-        return service
+        return ConfiguredHost(config,context,service,file_link_ttl_seconds=file_link_ttl_seconds)
 
 
 class ConfiguredHost:
@@ -168,15 +167,3 @@ class ConfiguredHost:
             await files.close()
             raise
         return files
-
-
-def configured_migration_factory(env=None):
-    """Read protected deployment configuration only during startup."""
-    import os
-    from .config import OfficialConfig
-    env=os.environ if env is None else env
-    config=HostConfiguration.from_env(env)
-    if config is None:return None
-    delivery=OfficialConfig.from_env(env).delivery
-    return lambda context,runtime:config.build(context,runtime,
-        file_link_ttl_seconds=delivery.file_link_ttl_seconds)

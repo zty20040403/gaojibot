@@ -100,7 +100,7 @@ class OfficialTurnConsumer(TurnConsumer):
                  orchestrator, command_services, transport_state, usage=None,
                  sender_wake=None, policy=None, clock=time.time,
                  model_timeout_seconds=600, business_services=None, rest_provider=None, file_provider=None,
-                 operations_owners=frozenset(), shutting_down=lambda: False, observer=None):
+                 operations_owners=frozenset(), shutting_down=lambda: False, observer=None, application_services=None):
         super().__init__(token=token, store=store, outbox=outbox, journal=journal,
             database_calls=database_calls, lease_calls=lease_calls, orchestrator=orchestrator,
             usage=usage, sender_wake=sender_wake, clock=clock,
@@ -109,6 +109,7 @@ class OfficialTurnConsumer(TurnConsumer):
         self.policy, self.business_services = policy, business_services
         self.rest_provider, self.file_provider = rest_provider, file_provider
         self.observer, self.shutting_down = observer, shutting_down
+        self.application_services = application_services
 
     def _drain_mid_turn_lines(self, handle: ExecutionHandle, items: list[object]) -> list[str]:
         lines: list[str] = []
@@ -188,6 +189,7 @@ class OfficialTurnConsumer(TurnConsumer):
             policy=self.policy, clock=self.clock, rest_provider=self.rest_provider,
             file_provider=self.file_provider,
         )
+        platform.application_services = self.application_services
         life.platform = platform
         return life
 
@@ -244,13 +246,13 @@ def build_turn_consumer(runtime, token, app):
     from ...model_billing import foreground
     from .notes import NOTES
     service_options = {"scope_enabled": scope_enabled, "billing_factory": foreground(runtime, app), "notes": NOTES}
-    media = getattr(runtime, "media_service", None)
+    media = runtime.services.media_service
     if media is not None:
         service_options["media_factory"] = media.foreground
-    files = getattr(runtime, "file_service", None)
+    files = runtime.services.file_service
     if files is not None:
         service_options["generation_factory"] = files.generation.foreground
-    agents = runtime.agent_service
+    agents = runtime.services.agent_service
     orchestrator = build_turn_orchestrator(app, **service_options)
 
     def command_services(life, inbound):
@@ -345,5 +347,6 @@ def build_turn_consumer(runtime, token, app):
         usage=app.usage_store, sender_wake=lambda: runtime.sender.wake() if runtime.sender is not None else None,
         clock=runtime.store.clock,
         rest_provider=lambda: runtime.sender.rest if runtime.sender is not None else None,
-        file_provider=lambda: runtime.file_service,
+        file_provider=lambda: runtime.services.file_service,
+        application_services=runtime.services,
     )

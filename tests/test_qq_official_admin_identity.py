@@ -12,13 +12,16 @@ class IdentityHTTPTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
   from src.plugins.ai_chat.admin import AdminServices,register_admin
   self.calls=DatabaseCalls();self.runtime._calls=self.calls
   from src.plugins.ai_chat.adapters.qq_official.observability import OfficialObservability
+  from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
   from prometheus_client import CollectorRegistry
   self.runtime.config=SimpleNamespace(enabled=True)
   self.runtime._gateway=None;self.runtime.sender=None
-  self.diagnostics=OfficialObservability(SimpleNamespace(official_runtime=self.runtime),registry=CollectorRegistry(),clock=lambda:self.now)
+  self.entry=AccountRuntime(self.runtime,None,AccountServices())
+  self.diagnostics=OfficialObservability(self.entry,registry=CollectorRegistry(),clock=lambda:self.now)
+  self.entry.services.diagnostics=self.diagnostics
   self.app=FastAPI();register_admin(self.app,AdminServices(version='test',started_at=1,database=self.database,
    settings=SimpleNamespace(admin_origin='https://test'),console_store=self.security,
-   official_observability=lambda:self.diagnostics))
+   accounts={self.account.key:self.entry}))
   self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),base_url='https://test',headers={'Origin':'https://test'})
  async def asyncTearDown(self):await self.client.aclose();await self.diagnostics.close();await self.calls.close()
  async def login_http(self):

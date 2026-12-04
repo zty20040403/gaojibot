@@ -32,20 +32,20 @@ def _disabled(now,enabled=False,reason='disabled'):
 
 
 class OfficialObservability:
-    def __init__(self,context,*,registry=None,clock=time.time,interval=3):
+    def __init__(self,account,*,registry=None,clock=time.time,interval=3):
         if type(interval) not in (int,float) or not 0.1 <= interval <= 60:
             raise ValueError('invalid_health_interval')
-        self.context,self.clock,self.interval=context,clock,interval
+        self.account,self.clock,self.interval=account,clock,interval
         self.metrics=official_metrics(registry or telemetry.registry)
         self._value=_disabled(int(clock()),reason='not_sampled')
         self._task=None;self._closed=False;self._runtime=None
         self._observed_monotonic=None
 
     @staticmethod
-    def _download(context):
+    def _download(account):
         keys=('configured','listening','proxy_reachable','evidence_configured')
         try:
-            host=getattr(context,'official_host',None)
+            host=account.services.host
             raw=host.download_status() if host is not None else {}
             if type(raw) is not dict:raw={}
         except Exception:raw={}
@@ -53,19 +53,19 @@ class OfficialObservability:
 
     async def details(self,*,section,limit=20,cursor=None):
         from .official_details import OfficialDetails,DetailsUnavailable
-        runtime=getattr(self.context,'official_runtime',None)
+        runtime=self.account.adapter
         if self._closed or runtime is None:raise DetailsUnavailable()
         try:
             reader=OfficialDetails(runtime,clock=self.clock)
             result=await runtime._calls(reader.read,section=section,limit=limit,cursor=cursor)
         except DetailsUnavailable:raise
         except Exception:raise DetailsUnavailable() from None
-        if runtime is not getattr(self.context,'official_runtime',None) or self._closed:raise DetailsUnavailable()
+        if runtime is not self.account.adapter or self._closed:raise DetailsUnavailable()
         return result
 
     def snapshot(self):
         value=deepcopy(self._value)
-        value['download']=self._download(self.context)
+        value['download']=self._download(self.account)
         if self._closed or self._observed_monotonic is None or time.monotonic()-self._observed_monotonic>self.interval*3:
             value['healthy']=False
             value['lease']['current']=False
@@ -96,7 +96,7 @@ class OfficialObservability:
             await self.sample()
 
     async def sample(self):
-        now=int(self.clock());runtime=getattr(self.context,'official_runtime',None)
+        now=int(self.clock());runtime=self.account.adapter
         enabled=runtime is not None and getattr(getattr(runtime,'config',None),'enabled',False) is True
         value=_disabled(now,enabled,reason='runtime_unavailable' if enabled else 'disabled')
         if enabled:
@@ -108,7 +108,7 @@ class OfficialObservability:
                 except Exception:value=_disabled(now,True,'diagnostics_unavailable')
             else:value['reason']='lease_unavailable';value['state']='degraded'
             # Replacement/stop during the query cannot produce a healthy result.
-            if runtime is not getattr(self.context,'official_runtime',None) or token is not getattr(runtime,'_token',None):
+            if runtime is not self.account.adapter or token is not getattr(runtime,'_token',None):
                 value['healthy']=False;value['state']='degraded';value['reason']='runtime_changed'
         self._value=value;self._observed_monotonic=time.monotonic();self.metrics.snapshot(value)
         return self.snapshot()
@@ -138,7 +138,7 @@ class OfficialObservability:
             verified=lease['bot_identity_verified_at'] if lease else None
             value['capabilities']=[{'kind':'bot_identity','status':'verified' if verified is not None else 'unknown',
                 'verified_at':verified,'expires_at':None}]
-            files=getattr(runtime,'file_service',None)
+            files=self.account.services.file_service
             value['capabilities'] += [{'kind':kind,'status':'available' if files is not None else 'disabled',
                 'verified_at':None,'expires_at':None,'max_bytes':files.config.max_file_bytes if files is not None else 0}
                 for kind in ('native_image','native_file')]
@@ -166,8 +166,8 @@ class OfficialObservability:
         return value
 
 
-def register_official_http(app,context):
-    service=OfficialObservability(context)
+def register_official_http(app,account):
+    service=OfficialObservability(account)
     # Aggregate readiness is safe publicly; no identities, credentials or counts.
     @app.get('/health/qq-official',include_in_schema=False)
     async def official_health():

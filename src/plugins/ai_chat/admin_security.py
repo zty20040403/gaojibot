@@ -139,9 +139,9 @@ def register_security_routes(router: APIRouter, store: SecurityStore | None, ser
     @router.get("/api/status")
     async def status():
         import time
-        getter = services.official_observability
-        diagnostics = getter() if callable(getter) else None
-        connected = diagnostics is not None and diagnostics.snapshot()['healthy']
+        from .admin_api.official_observability import diagnostics
+        service = diagnostics(services.accounts)
+        connected = service is not None and service.snapshot()['healthy']
         return {"version": services.version, "uptime_seconds": max(0, int(time.time()) - services.started_at),
                 "process": "running", "qq_connected": bool(connected)}
 

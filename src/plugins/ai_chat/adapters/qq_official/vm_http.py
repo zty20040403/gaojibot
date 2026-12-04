@@ -367,7 +367,7 @@ class VMHTTP:
         existing = await self.calls(self._existing_or_conflict, current, request_id, expected)
         if existing is not None:
             return existing
-        service = getattr(self.runtime, "file_service", None)
+        service = self.runtime.services.file_service
         sender = getattr(self.runtime, "sender", None)
         cap = getattr(self.manager, "max_file_bytes", None)
         if service is None or sender is None or type(cap) is not int or cap <= 0:

@@ -9,6 +9,7 @@ import httpx
 from fastapi import FastAPI
 
 from src.plugins.ai_chat.admin import AdminServices
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.admin_control import AdminControlStore
 from tests.admin_session_fixture import ApprovedClient,register_admin
 from tests import test_browser_mutations as fixture
@@ -21,10 +22,10 @@ class AdminBrowserTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await fixture.BrowserMutationTests.asyncSetUp(self)
         self.lifecycle = SimpleNamespace(browser=self.browser,closed=False)
-        self.runtime = SimpleNamespace(agent_service=SimpleNamespace(vm_lifecycle=self.lifecycle))
+        self.runtime = SimpleNamespace(services=AccountServices(agent_service=SimpleNamespace(vm_lifecycle=self.lifecycle)))
         self.app = FastAPI()
         register_admin(self.app,AdminServices(version='TEST',started_at=1,database=self.database,
-            official_runtime=lambda:self.runtime,
+            accounts={self.account.key: AccountRuntime(self.runtime, None, self.runtime.services)},
             settings=SimpleNamespace(admin_origin='https://test',alert_notify_enabled=False)),test_case=self)
         self.admin = ApprovedClient(transport=httpx.ASGITransport(app=self.app),base_url='https://test')
         self.addAsyncCleanup(self.admin.aclose)

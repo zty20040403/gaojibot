@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 import httpx2
 
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration, HostConfigurationError, ConfiguredHost
+from src.plugins.ai_chat.application.accounts import AccountServices
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaConfig, _read_library_bytes
 from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.ledger import CanonicalMessage
@@ -52,7 +53,7 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             db_call=call,usage_store=None,vision_worker=None,media_library=None,
             message_ledger=SimpleNamespace(get_in_scope=lambda scope,canonical:self.source if canonical==3 else None))
         self.runtime = SimpleNamespace(_token=self.token,_stopping=False,_calls=call,
-            deliveries=SimpleNamespace(transaction=tx),store=SimpleNamespace(clock=lambda:self.now),file_service=None)
+            deliveries=SimpleNamespace(transaction=tx),store=SimpleNamespace(clock=lambda:self.now),services=AccountServices())
         self.inbound = InboundMessage(self.endpoint,self.actor,None,'TEST_SOURCE','TEST','',self.source.body,False,None,100,None)
         self.platform = SimpleNamespace(account=self.account,inbound=self.inbound,features=PlatformFeatures(),
             execution=SimpleNamespace(token=self.token,current=lambda cursor,now:self.row))

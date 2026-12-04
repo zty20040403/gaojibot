@@ -184,10 +184,11 @@ class OfficialSenderTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
     async def test_health_tracks_real_sender_start_delivery_and_shutdown(self):
         from prometheus_client import CollectorRegistry
         from src.plugins.ai_chat.adapters.qq_official.observability import OfficialObservability
+        from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
         runtime = SimpleNamespace(config=SimpleNamespace(enabled=True), _token=self.token,
             _stopping=False, store=SimpleNamespace(transaction=self.tx), _calls=self.calls,
             _gateway=SimpleNamespace(health={'state':'ready'}), sender=self.sender)
-        health = OfficialObservability(SimpleNamespace(official_runtime=runtime),
+        health = OfficialObservability(AccountRuntime(runtime, None, AccountServices()),
             registry=CollectorRegistry(), clock=lambda: self.now)
         runner = None
         try:

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from prometheus_client import CollectorRegistry,generate_latest
 from src.bot_storage import DatabaseCalls
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.adapters.qq_official.observability import OfficialObservability
 from tests.qq_official_admin_identity_fixture import IdentityFixture
 
@@ -11,7 +12,7 @@ class HealthTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
   self.calls=DatabaseCalls();self.runtime._calls=self.calls;self.runtime.config=SimpleNamespace(enabled=True)
   self.runtime._gateway=SimpleNamespace(health={'state':'ready','message_gap':False,'dispatch_queue_depth':2,'dispatch_queue_limit':64,'rest_error':'TEST_SECRET_URL'})
   self.runtime.sender=SimpleNamespace(_running=True,_tasks={1: object()},_unrecorded={})
-  self.context=SimpleNamespace(official_runtime=self.runtime);self.registry=CollectorRegistry()
+  self.context=AccountRuntime(self.runtime,None,AccountServices());self.registry=CollectorRegistry()
   self.service=OfficialObservability(self.context,registry=self.registry,clock=lambda:self.now)
  async def asyncTearDown(self):await self.service.close();await self.calls.close()
  async def test_real_lease_required_ready_sender_not_process_state(self):
@@ -53,10 +54,10 @@ class HealthTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
   eventlines=lambda x:[line for line in x.splitlines() if '_total{' in line or '_count{' in line]
   self.assertEqual(eventlines(before),eventlines(after))
  async def test_disabled_does_no_database_io_and_shutdown_invalidates_health(self):
-  self.context.official_runtime=None
+  self.context.adapter=None
   with patch.object(self.service,'_read',side_effect=AssertionError('no I/O')):
    self.assertFalse((await self.service.sample())['enabled'])
-  self.context.official_runtime=self.runtime;self.assertTrue((await self.service.sample())['healthy'])
+  self.context.adapter=self.runtime;self.assertTrue((await self.service.sample())['healthy'])
   await self.service.close();self.assertFalse(self.service.snapshot()['healthy'])
  async def test_stale_holder_row_after_real_lock_backend_dies_is_unhealthy(self):
   self.assertTrue((await self.service.sample())['healthy'])

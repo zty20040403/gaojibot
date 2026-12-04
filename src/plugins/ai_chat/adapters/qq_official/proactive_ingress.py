@@ -237,7 +237,7 @@ class ProactiveIngress:
             content, filename, _ = await self.media.unsolicited_sticker(decision.reason, route['endpoint'], route['requester'])
         except MediaDenied:
             return False
-        enqueue = await self.media.runtime.file_service.send_bytes(**route, content=content, filename=filename,
+        enqueue = await self.media.runtime.services.file_service.send_bytes(**route, content=content, filename=filename,
             logical_key='official-media:proactive:' + source.inbox_id, current=lambda:self.current(source),
             defer=True, purpose='unsolicited', source_proof=source)
         await self.calls(self._mark_woken, source, decision, enqueue)

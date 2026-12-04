@@ -4,6 +4,7 @@ from prometheus_client import CollectorRegistry
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.platform_types import EndpointKey,AccountKey
 from src.plugins.ai_chat.adapters.qq_official.observability import OfficialObservability
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.adapters.qq_official.official_details import OfficialDetails,DetailsUnavailable
 from tests.qq_official_admin_identity_fixture import IdentityFixture
 from tests import test_qq_official_admin_identity as identity_support
@@ -12,7 +13,7 @@ from tests import test_qq_official_metrics as sender_support
 class DetailTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
  async def asyncSetUp(self):
   self.calls=DatabaseCalls();self.runtime._calls=self.calls
-  self.context=SimpleNamespace(official_runtime=self.runtime)
+  self.context=AccountRuntime(self.runtime,None,AccountServices())
   self.observer=OfficialObservability(self.context,registry=CollectorRegistry(),clock=lambda:self.now)
   self.reader=OfficialDetails(self.runtime,clock=lambda:self.now)
  async def asyncTearDown(self):await self.observer.close();await self.calls.close()
@@ -56,9 +57,9 @@ class DetailTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):
   self.assertEqual(item['state'],'prepared');self.assertEqual(item['deadline_at'],self.now+600);self.assertEqual(item['reason'],'other')
   for private in ('SECRET_MODEL_BODY','https://private','private_sentinel',result.handle.execution_id,self.owner):self.assertNotIn(private,json.dumps(value))
  async def test_download_status_four_strict_bools_only(self):
-  self.context.official_host=SimpleNamespace(download_status=lambda:dict(configured=True,listening=1,proxy_reachable=True,evidence_configured=True,url='https://SECRET'))
+  self.context.services.host=SimpleNamespace(download_status=lambda:dict(configured=True,listening=1,proxy_reachable=True,evidence_configured=True,url='https://SECRET'))
   self.assertEqual(self.observer.snapshot()['download'],dict(configured=True,listening=False,proxy_reachable=True,evidence_configured=True))
-  self.context.official_host=SimpleNamespace(download_status=lambda:(_ for _ in ()).throw(RuntimeError('SECRET')))
+  self.context.services.host=SimpleNamespace(download_status=lambda:(_ for _ in ()).throw(RuntimeError('SECRET')))
   self.assertFalse(any(self.observer.snapshot()['download'].values()))
 
 class DetailHTTPTests(IdentityFixture,unittest.IsolatedAsyncioTestCase):

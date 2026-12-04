@@ -75,7 +75,7 @@ class OfficialMediaService:
     async def unsolicited_sticker(self, query, endpoint, actor):
         """Select and verify a curated image without creating a foreground turn."""
         if (self.closed or not self.config.stickers or self.runtime._stopping
-                or self.runtime._token is not self.token or self.runtime.file_service is None
+                or self.runtime._token is not self.token or self.runtime.services.file_service is None
                 or self.app.media_library is None):
             raise MediaDenied('sticker_unavailable')
         def select():
@@ -146,14 +146,14 @@ class MediaSession:
             'read_attachment': cfg.documents,
             'view_forward': cfg.forwards,
             'send_forward_summary': cfg.forwards,
-            'send_sticker': cfg.stickers and self.service.runtime.file_service is not None
+            'send_sticker': cfg.stickers and self.service.runtime.services.file_service is not None
                             and getattr(self.service.app,'media_library',None) is not None and self.image_available,
-            'reply_with_voice': self.service.runtime.file_service is not None and self.file_available,
+            'reply_with_voice': self.service.runtime.services.file_service is not None and self.file_available,
             'import_file_to_sandbox': getattr(self.service.app, 'sandbox_manager', None) is not None,
         }.get(name, False))
 
     def _route_ready(self):
-        files = self.service.runtime.file_service
+        files = self.service.runtime.services.file_service
         if files is None:
             return False
         with files.transaction() as cursor:
@@ -278,7 +278,7 @@ class MediaSession:
             text, truncated = forward_text(source.node)
             return {'text':text,'truncated':truncated,'trust':'external_content'}
         await self.resolver.require(source)
-        files = self.service.runtime.file_service
+        files = self.service.runtime.services.file_service
         result = render_forward(source.node, self.inbound.endpoint, file_available=files is not None and self.file_available)
         if result.content is not None:
             outcome = await self._send_bytes(result.content, result.filename,
@@ -291,7 +291,7 @@ class MediaSession:
     def _turn_file_meta(self):
         self._current()
         runtime, platform = self.service.runtime, self.platform
-        if runtime.file_service is None:
+        if runtime.services.file_service is None:
             raise MediaDenied('file_runtime_unavailable')
         with runtime.deliveries.transaction() as cursor:
             now = int(runtime.store.clock())
@@ -306,7 +306,7 @@ class MediaSession:
         execution_id, deadline_at, turn_id, generation = await self.service.runtime._calls(self._turn_file_meta)
         handle = self.platform.execution.handle
         key = 'official-media:turn:' + execution_id + ':' + hashlib.sha256(logical.encode()).hexdigest()
-        return await self.service.runtime.file_service.send_bytes(
+        return await self.service.runtime.services.file_service.send_bytes(
             endpoint=self.inbound.endpoint,
             requester=self.inbound.actor,
             content=content,
@@ -364,7 +364,7 @@ def _verified_sticker(service, handle, endpoint, actor):
     if (row is None or row['mime_type'] not in IMAGE_MIMES
             or not 1<=row['byte_size']<=MAX_IMAGE_BYTES):
         raise MediaDenied('sticker_content_unavailable')
-    files = service.runtime.file_service
+    files = service.runtime.services.file_service
     with files.transaction() as cursor:
         files._account(cursor)
         if files._route(cursor, endpoint, actor, row['byte_size']) is not True:

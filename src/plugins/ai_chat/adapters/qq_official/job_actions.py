@@ -103,7 +103,7 @@ class JobFileActions:
             raise ValueError('job_request_in_progress')
         self.inflight.add(request_id)
         try:
-            files = self.service.runtime.file_service
+            files = self.service.runtime.services.file_service
             if files is None:
                 raise RuntimeError('job_files_unavailable')
             session = await files.generation.background(self.inbound, self.row, current=self.current,

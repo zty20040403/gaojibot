@@ -5,10 +5,9 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from .adapters.qq_official.runtime import OfficialRuntime
+from .application.accounts import AccountRuntime
 
 from src.bot_storage import DatabaseCalls, DatabaseError, PostgresDatabase
 from src.bot_storage.schema import HEAD_REVISION
@@ -100,48 +99,10 @@ class AppContext:
     cold_archive: ColdArchiveService | None = None
     console_store: SecurityStore | None = None
     self_files: SelfFilesStore | None = None
-    official_runtime: OfficialRuntime | None = field(default=None, repr=False)
+    accounts: dict[str, AccountRuntime] = field(default_factory=dict, repr=False)
     db_call: DatabaseCalls = field(default_factory=DatabaseCalls, repr=False)
-    migration_service: Any = field(default=None, repr=False)
-    official_host: Any = field(default=None, repr=False)
-    official_observability: Any = field(default=None, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
     _closing: bool = field(default=False, init=False, repr=False)
-
-    async def start_official_ingress(self, env: Mapping[str, str] | None = None) -> bool:
-        """Application startup hook independent of any OneBot connection."""
-        if self._closed or self._closing:
-            raise RuntimeError("Application context is closed")
-        if self.official_runtime is not None:
-            return False
-        import os
-        from .adapters.qq_official.config import OfficialConfig
-
-        config = OfficialConfig.from_env(os.environ if env is None else env)
-        if not config.enabled:
-            return False
-        if self.database is None:
-            raise RuntimeError("Official ingress requires durable storage")
-        from .adapters.qq_official.runtime import OfficialRuntime
-
-        factories = {}
-        host = getattr(self, 'official_host', None)
-        migration = getattr(self, 'migration_service', None)
-        if host is not None:
-            factories.update(migration_factory=host.migration_factory,
-                file_services_factory=host.files_factory, media_factory=host.media_factory,
-                background_factory=getattr(host,"background_factory",None))
-        elif migration is not None:
-            factories['migration_factory'] = migration.official_factory
-        runtime = OfficialRuntime(config, self.database, logger=self.logger, ledger=self.message_ledger,
-                                  journal=getattr(self, "turn_journal", None), application=self, **factories)
-        self.official_runtime = runtime
-        try:
-            return await runtime.start()
-        except BaseException:
-            await runtime.stop()
-            self.official_runtime = None
-            raise
 
     async def shutdown(self) -> None:
         if self._closed:
@@ -149,26 +110,19 @@ class AppContext:
         self._closing = True
         # Diagnostic output and the public download listener must not prevent
         # the account runtime, leases or shared storage from closing.
-        for name in ('official_observability', 'official_host'):
-            resource=getattr(self,name,None)
-            if resource is not None:
-                try:
-                    await resource.close()
-                except Exception:
-                    # Fixed local stage only; paths and raw exception data may
-                    # contain private deployment information.
+        for account in self.accounts.values():
+            for name in ('diagnostics', 'host'):
+                resource = getattr(account.services, name)
+                if resource is not None:
                     try:
-                        self.logger.warning(f"Application shutdown cleanup failed: {name}")
+                        await resource.close()
                     except Exception:
-                        pass
-                finally:
-                    setattr(self,name,None)
-
-        if self.official_runtime is not None:
-            # Stop ingress and drain its transactions before closing shared ledger
-            # or database resources, regardless of the OneBot connection state.
-            await self.official_runtime.stop()
-            self.official_runtime = None
+                        try:
+                            self.logger.warning(f"Application shutdown cleanup failed: {name}")
+                        except Exception:
+                            pass
+            # Drain ingress and account transactions before shared storage closes.
+            await account.adapter.stop()
 
         stopped = await self.background_tasks.stop_all()
         if stopped:
@@ -180,12 +134,10 @@ class AppContext:
                 f"Cancelled {cancelled} running AI task(s) during shutdown."
             )
 
-        if self.migration_service is not None:
-            # All effects/tasks have stopped. Keep baseline locks alive until
-            # then; closing the shared DB first would lose historical receipts.
-            await self.migration_service.close()
-            self.migration_service = None
-        self.official_host = None
+        for account in self.accounts.values():
+            if account.services.host is not None:
+                await account.services.host.migration.close()
+        self.accounts.clear()
 
         await self.db_call.close()
 

@@ -176,7 +176,7 @@ async def present_wake(service, endpoint, text: str, *, unit: str = ''):
             platform=BackgroundPlatform(endpoint),
             capabilities=frozenset(caps),
         )
-        file_service = getattr(runtime, 'file_service', None)
+        file_service = runtime.services.file_service
         if file_service is not None:
             files = await file_service.generation.wake(inbound, unit=unit)
             if files is not None:

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from src.plugins.ai_chat.adapters.qq_official import turns
+from src.plugins.ai_chat.application.accounts import AccountServices
 from src.plugins.ai_chat.platform_delivery import executions
 from src.plugins.ai_chat.application.commands import CommandResult
 from tests import qq_official_turn_fixture as base
@@ -64,7 +65,7 @@ class NativeVMCommandTests(unittest.IsolatedAsyncioTestCase):
                 raise
         provider = SimpleNamespace(command=guarded)
         app = SimpleNamespace(settings=SimpleNamespace(sandbox_operations_owners=()), running_tasks=self.tasks,model_preferences=object(),reasoning_preferences=object(),usage_store=None)
-        runtime = SimpleNamespace(agent_service=SimpleNamespace(vm_lifecycle=SimpleNamespace(status=provider,browser=provider)),
+        runtime = SimpleNamespace(services=AccountServices(agent_service=SimpleNamespace(vm_lifecycle=SimpleNamespace(status=provider,browser=provider))),
             store=SimpleNamespace(admitted=self.f.admission,clock=lambda:self.f.now,
                 authority=SimpleNamespace(configured_owner=lambda actor: None,owner_for_actor=lambda *_:object() if owner else None)),deliveries=self.deliveries,
             outbox=self.outbox,journal=self.journal,_calls=self.calls,_lease_calls=self.lease_calls,sender=None,_token=self.f.token,

@@ -28,15 +28,6 @@ class OfficialApplicationRuntime:
         if self._context is None:raise RuntimeError('application_not_started')
         return self._context
 
-    async def _host(self,context):
-        from .adapters.qq_official.host_config import configured_migration_factory
-        factory=configured_migration_factory(self.env)
-        if factory is None:
-            return
-        service=factory(context,self)
-        context.migration_service=service
-        await service.start_native()
-
     async def start(self,app):
         async with self._lock:
             if self.ready:return
@@ -47,10 +38,10 @@ class OfficialApplicationRuntime:
             self._context=context
             maintenance.bind(context)
             try:
-                await self._host(context)
                 configure_llm_runtime(context.model_catalog,context.llm_gateway)
                 register_http_surfaces(app,context,settings=self.settings,version=BOT_VERSION,logger=self.logger)
-                await context.start_official_ingress(self.env)
+                from .adapters.qq_official.composition import start_account
+                await start_account(context,self.env)
                 await start_background_tasks(context,maintenance=maintenance)
                 from .application_diagnostics import start_application_diagnostics
                 await start_application_diagnostics(app,context)

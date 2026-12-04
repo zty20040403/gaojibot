@@ -14,6 +14,8 @@ from fastapi import FastAPI
 from src.bot_security.passwords import hash_password
 from src.bot_security.store import SecurityStore
 from src.plugins.ai_chat.admin import AdminServices, register_admin
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
+from src.plugins.ai_chat.platform_types import AccountKey
 from tests.test_account_security import PASSWORD, QQ
 
 
@@ -49,7 +51,7 @@ class AdminAccountApiTests(unittest.IsolatedAsyncioTestCase):
         self.app = FastAPI()
         register_admin(self.app, AdminServices(version="test", started_at=1,
             settings=SimpleNamespace(admin_origin="https://test", alert_notify_enabled=False),
-            official_observability=lambda:SimpleNamespace(snapshot=lambda:self.health),
+            accounts={AccountKey('qq-official', 'TEST_APP', 'test').key: AccountRuntime(None, None, AccountServices(diagnostics=SimpleNamespace(snapshot=lambda:self.health)))},
             console_store=self.store,
             sandbox_manager=self.sandbox), token="obsolete-token")
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="https://test", headers={"Origin": "https://test"})

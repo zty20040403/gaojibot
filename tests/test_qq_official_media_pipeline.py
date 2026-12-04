@@ -16,6 +16,7 @@ from unittest.mock import patch
 from aiohttp import web
 import httpx2
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration
+from src.plugins.ai_chat.application.accounts import AccountRuntime
 from src.plugins.ai_chat.media.content_reader import PinnedContentReader, PinnedMediaTransport
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaSession
 from src.plugins.ai_chat.adapters.qq_official.native_background_factory import ProactiveConfiguration, background_factory
@@ -104,18 +105,20 @@ class MediaPipelineTests(turn_fixture.OfficialTurnFixture, unittest.IsolatedAsyn
                     expires_at=int(time.time())+120,contract='unused-legacy-contract',file_type=1)]}
         path=Path(self.temp.name)/'host.json';path.touch(mode=0o600);path.write_text(json.dumps(raw))
         config=HostConfiguration.from_env({'AI_QQ_MIGRATION_ENABLED':'true','AI_QQ_MIGRATION_CONFIG_FILE':str(path)})
-        self.migration=config.build(self.app,SimpleNamespace(handlers=SimpleNamespace(
-            chat=SimpleNamespace(_conversation_scope=lambda event:None))))
+        self.host=config.build(self.app)
+        self.migration=self.host.migration
         self.addAsyncCleanup(self.migration.close)
-        self.host=self.app.official_host
+        self.app.accounts = {}
+        def register(runtime):
+            self.app.accounts[account.key] = AccountRuntime(runtime, runtime.outbox, runtime.services)
         self.runtime_instance=self.runtime(loaded=runtime_fixture.loaded_config(fake.app_id,base=fake.base_url),
-            application=self.app,ledger=self.app.message_ledger,journal=self.app.turn_journal,
+            application=self.app,ledger=self.app.message_ledger,journal=self.app.turn_journal,on_initialized=register,
             migration_factory=self.host.migration_factory,media_factory=self.host.media_factory,
             file_services_factory=self.host.files_factory if images else None, background_factory=background)
         self.assertTrue(await self.runtime_instance.start())
         await asyncio.wait_for(fake.wait_ready(),5)
         await self.wait_db("SELECT bot_native_id FROM qq_official_accounts WHERE bot_identity_source='ready'")
-        self.assertIsNotNone(self.runtime_instance.media_service)
+        self.assertIsNotNone(self.runtime_instance.services.media_service)
         self.downloads=[]
         async def dns(host,port):return ('93.184.216.34',)
         async def fetch(request):
@@ -123,9 +126,9 @@ class MediaPipelineTests(turn_fixture.OfficialTurnFixture, unittest.IsolatedAsyn
             if request.url.path.endswith('/doc'):
                 return httpx2.Response(200,content=b'TEST external document',headers={'content-type':'text/plain'})
             return httpx2.Response(200,content=png(),headers={'content-type':'image/png'})
-        self.runtime_instance.media_service.fetcher=PinnedContentReader(transport_factory=lambda url:
+        self.runtime_instance.services.media_service.fetcher=PinnedContentReader(transport_factory=lambda url:
             PinnedMediaTransport(url,resolver=dns,transport=httpx2.MockTransport(fetch)))
-        self.runtime_instance.media_service.image_fetcher = self.runtime_instance.media_service.fetcher
+        self.runtime_instance.services.media_service.image_fetcher = self.runtime_instance.services.media_service.fetcher
         return self.runtime_instance
 
     async def emit(self,fake,native,**extra):
@@ -160,7 +163,6 @@ class MediaPipelineTests(turn_fixture.OfficialTurnFixture, unittest.IsolatedAsyn
         with patch('src.plugins.ai_chat.agent_loop._create_completion', new=completion):
             async with platform() as fake:
                 runtime = await self.start(fake, flags=dict(ocr=True, asr=True, documents=True, forwards=True))
-                self.app.official_runtime = runtime
                 self.app.settings = replace(self.app.settings, system_prompt='', style_examples='',
                     search_enabled=True, search_auto_enabled=True, voice_app_id='TEST_VOICE_APP',
                     voice_access_key='TEST_VOICE_KEY', admin_origin='https://console.example.invalid')

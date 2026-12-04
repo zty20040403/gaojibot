@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from src.plugins.ai_chat import browser_takeover as takeover
 from src.plugins.ai_chat.adapters.qq_official.progress import ProgressEmitter
 from src.plugins.ai_chat.application.owned_sandbox import OwnedSandboxExecutor
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.message_ir import MessageBody
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey, InboundMessage, PlatformFeatures
 from src.plugins.ai_chat.tools import neutral_registry_for
@@ -44,8 +45,9 @@ class TakeoverToolTests(unittest.IsolatedAsyncioTestCase):
                               settings=SimpleNamespace(admin_origin=ORIGIN, sandbox_operations_owners=set(),
                                                        voice_app_id='', voice_access_key=''))
         if kind == 'group':
-            app.official_runtime = SimpleNamespace(store=MagicMock())
-            app.official_runtime.store.authority.owner_for_actor.return_value = None
+            entry = AccountRuntime(SimpleNamespace(store=MagicMock()), None, AccountServices())
+            app.accounts = {endpoint.account.key: entry}
+            entry.adapter.store.authority.owner_for_actor.return_value = None
         return TurnState(ToolContext(SimpleNamespace(context=app), inbound=inbound, platform=platform,
                                      agent_executor=executor, capabilities=frozenset({'sandbox'})))
 
@@ -86,7 +88,7 @@ class TakeoverToolTests(unittest.IsolatedAsyncioTestCase):
                 ('group', 'TEST_C', 's000004', 'member')]:
             turn = self.turn(kind, peer, sid)
             if role == 'member':
-                turn.context.app.official_runtime.store.authority.owner_for_actor.return_value = 'TEST_HOST_OWNER'
+                turn.context.app.accounts[turn.context.inbound.endpoint.account.key].adapter.store.authority.owner_for_actor.return_value = 'TEST_HOST_OWNER'
             registry = neutral_registry_for(turn.context)
             self.assertIn('browser_takeover', [d['function']['name'] for d in registry.definitions(turn.context)])
             with patch('src.plugins.ai_chat.tools.browser_takeover.source_role', return_value=role):

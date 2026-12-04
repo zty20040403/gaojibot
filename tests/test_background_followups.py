@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 
 from src.bot_storage import DatabaseCalls
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
 from src.plugins.ai_chat.platform_delivery.executions import ExecutionBinding, ExecutionFenceLost
 from src.plugins.ai_chat.application.platform_chat import PlatformChatService
@@ -28,23 +29,23 @@ class BackgroundFollowupTests(unittest.IsolatedAsyncioTestCase):
         f.begin(handle)
         self.profile = ModelProfile(name='TEST_MODEL', provider='test', protocol='openai-chat',
             model='TEST_MODEL', base_url='http://127.0.0.1', api_key_required=False)
-        runtime = SimpleNamespace(jobs=f.jobs, _calls=calls,
+        runtime = SimpleNamespace(jobs=f.jobs, _calls=calls, services=AccountServices(), outbox=None,
             store=SimpleNamespace(transaction=f.tx, admitted=f.admission, clock=lambda: f.now))
-        self.app = app = SimpleNamespace(logger=logging.getLogger(__name__), official_runtime=runtime, db_call=calls,
+        self.app = app = SimpleNamespace(logger=logging.getLogger(__name__), accounts={f.account.key: AccountRuntime(runtime, runtime.outbox, runtime.services)}, db_call=calls,
             model_catalog=ModelCatalog({'TEST_MODEL': self.profile}, default_profile='TEST_MODEL'),
             settings=replace(settings, search_enabled=False), message_ledger=f.ledger, conversations=None,
             skill_registry=SimpleNamespace(prompt_index=lambda: '', get=lambda _: None),
             model_preferences=SimpleNamespace(get_explicit=lambda _: None),
             reasoning_preferences=SimpleNamespace(get_explicit=lambda _: None, get_scope_member_default=lambda _: None))
         self.service = OfficialBackgroundAgents(runtime, f.token, app)
-        runtime.agent_service = self.service
+        runtime.services.agent_service = self.service
         self.addAsyncCleanup(self.service.close)
         source = dict(account_key=f.account.key, endpoint_key=f.endpoint.key, actor_key=f.actor.key,
             scope_key=f.endpoint.scope.key, source_execution_id=handle.execution_id,
             canonical_message_id=f.message.canonical_message_id, native_message_id='TEST_INPUT',
             endpoint_generation=1, route_epoch=1)
         self.inbound = self.service.restore(source)
-        self.platform = SimpleNamespace(account=f.account,
+        self.platform = SimpleNamespace(account=f.account, application_services=runtime.services,
             execution=ExecutionBinding(f.token, handle, f.admission))
         self.turn = TurnState(ToolContext(SimpleNamespace(context=app), inbound=self.inbound,
             platform=self.platform), model_profile=self.profile)
@@ -221,7 +222,7 @@ class BackgroundFollowupTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('TEST conclusion', json.dumps(rejected))
 
     async def test_disabled_background_service_does_not_add_context(self):
-        self.app.official_runtime.agent_service = None
+        self.platform.application_services.agent_service = None
         self.assertEqual(await task_context(self.turn), '')
 
     def test_policy_covers_progress_clarification_and_independent_intent(self):

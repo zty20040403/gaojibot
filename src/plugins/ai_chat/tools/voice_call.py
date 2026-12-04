@@ -11,7 +11,8 @@ def enabled(context):
 
 
 def is_owner(context):
-    store, source = context.app.official_runtime.store, context.inbound
+    source = context.inbound
+    store = context.app.accounts[source.endpoint.account.key].adapter.store
     with store.transaction() as cursor:
         return store.authority.owner_for_actor(cursor, source.endpoint, source.actor) is not None
 

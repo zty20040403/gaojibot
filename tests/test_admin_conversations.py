@@ -8,6 +8,7 @@ import httpx
 from fastapi import FastAPI
 
 from src.plugins.ai_chat.admin import AdminServices
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.admin_api import conversations
 from tests.admin_session_fixture import ApprovedClient,register_admin
 from tests import qq_official_inbox_fixture as ingress
@@ -24,7 +25,7 @@ class AdminConversationTests(unittest.IsolatedAsyncioTestCase):
         self.app = FastAPI()
         self.notify = Mock()
         register_admin(self.app,AdminServices(version='TEST',started_at=1,database=self.database,
-            official_runtime=lambda:SimpleNamespace(control_changed=self.notify),
+            accounts={self.account.key: AccountRuntime(SimpleNamespace(control_changed=self.notify), None, AccountServices())},
             settings=SimpleNamespace(admin_origin='https://test',alert_notify_enabled=False)),test_case=self)
         self.client = ApprovedClient(transport=httpx.ASGITransport(app=self.app),base_url='https://test')
         self.addAsyncCleanup(self.client.aclose)

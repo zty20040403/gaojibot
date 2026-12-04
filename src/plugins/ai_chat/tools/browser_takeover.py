@@ -12,8 +12,8 @@ def enabled(context):
 
 
 def group_login_allowed(context):
-    store = context.app.official_runtime.store
     source = context.inbound
+    store = context.app.accounts[source.endpoint.account.key].adapter.store
     canonical = context.platform.execution.handle.canonical_message_id
     with store.transaction() as cursor:
         role = source_role(cursor, source.endpoint, source.actor, canonical, now=int(store.clock()))

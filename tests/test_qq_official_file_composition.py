@@ -17,6 +17,7 @@ from src.plugins.ai_chat.adapters.qq_official.file_services import (
     FileServiceConfig, file_services_factory,
 )
 from src.plugins.ai_chat.application.owned_sandbox import GenerationLimits
+from src.plugins.ai_chat.application.accounts import AccountRuntime
 from tests import test_qq_official_runtime as runtime_fixture
 from tests import test_qq_official_turn_endtoend as turn_fixture
 from tests.qq_official_file_http_fixture import FileMediaFake
@@ -76,15 +77,17 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
             generation_limits=GenerationLimits(max_file_bytes=1024*1024))
 
     async def open(self, app, **kwargs):
+        app.accounts = {}
+        def register(runtime):
+            app.accounts[runtime.loaded.account.key] = AccountRuntime(runtime, runtime.outbox, runtime.services)
         runtime = self.runtime(loaded=runtime_fixture.loaded_config(self.fake.app_id, base=self.fake.base_url),
             application=app, ledger=app.message_ledger, journal=app.turn_journal,
-            file_services_factory=file_services_factory(self.config()), **kwargs)
+            on_initialized=register, file_services_factory=file_services_factory(self.config()), **kwargs)
         from src.plugins.ai_chat.adapters.qq_official.host_services import HostServices
         def host(current, token):
             service = HostServices(database=current.database, transaction=current.deliveries.transaction, database_calls=current._calls)
             return service.official_factory(current, token)
         runtime.migration_factory = host
-        app.official_runtime = runtime
         app.sandbox_manager = self.manager
         app.semantic_recall = None
         self.assertTrue(await runtime.start())
@@ -167,7 +170,7 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
                 missing = await invoke('send_file', {'path': '/work/missing.pdf', 'request_id': 'TEST_MISSING'})
                 self.assertFalse(missing['ok'])
                 from src.plugins.ai_chat.adapters.qq_official.job_actions import receipt_details
-                with app.official_runtime.store.transaction() as cursor:
+                with app.accounts[row['account_key']].adapter.store.transaction() as cursor:
                     self.assertEqual(len(receipt_details(cursor, row)), 3)
                     for changed in ({'job_id': row['job_id'] + 1}, {'endpoint_key': 'TEST_OTHER_GROUP'},
                                     {'actor_key': 'TEST_OTHER_ACTOR'}):
@@ -220,7 +223,7 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
             if group:
                 self.assertEqual(self.query('SELECT DISTINCT scope_key FROM conversations'), [{'scope_key': scope.key}])
             await runtime.stop()
-            self.assertIsNone(runtime.file_service)
+            self.assertIsNone(runtime.services.file_service)
 
     async def test_two_group_jobs_and_a_private_job_each_own_their_receipt(self):
         from src.plugins.ai_chat.background_tools import workspace_owner
@@ -302,7 +305,7 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
             owner = workspace_owner(EndpointKey.parse(row['endpoint_key']))
             sid = (await self.manager.ensure_default(owner))['sandbox_id']
             await self.manager.write_file(owner, sid, 'result.pdf', b'TEST_PDF')
-            runtime = app.official_runtime
+            runtime = app.accounts[row['account_key']].adapter
             sender = runtime.sender
             try:
                 with patch.object(sender, 'send_delivery', new=AsyncMock(return_value=SendOutcome('pending'))):
@@ -323,7 +326,7 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
             await self.emit(self.fake, native='TEST_CANCEL_SOURCE', content='TEST request')
             await asyncio.wait_for(ready.wait(), 10)
             row = seen['row']
-            self.assertTrue(runtime.agent_service.store.cancel(row['job_id'], row['endpoint_key'], row['actor_key']))
+            self.assertTrue(runtime.services.agent_service.store.cancel(row['job_id'], row['endpoint_key'], row['actor_key']))
             release.set()
             await asyncio.wait_for(exited.wait(), 5)
             outcome = await runtime.sender.send_delivery(seen['delivery']['delivery_id'])

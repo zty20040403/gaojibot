@@ -271,12 +271,13 @@ class OfficialRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_transport_and_sender_recover_after_backend_loss_and_expired_session(self):
         from prometheus_client import CollectorRegistry
         from src.plugins.ai_chat.adapters.qq_official.observability import OfficialObservability
+        from src.plugins.ai_chat.application.accounts import AccountRuntime
         from src.plugins.ai_chat.adapters.qq_official.renderer import render_plan
         from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 
         async with FakePlatform() as fake:
             runtime = self.runtime(loaded=loaded_config(fake.app_id, base=fake.base_url, public=True))
-            health = OfficialObservability(SimpleNamespace(official_runtime=runtime), registry=CollectorRegistry())
+            health = OfficialObservability(AccountRuntime(runtime, runtime.outbox, runtime.services), registry=CollectorRegistry())
             self.addAsyncCleanup(health.close)
             await runtime.start()
             for phase, expected_op in enumerate((2, 6, 2, 6)):

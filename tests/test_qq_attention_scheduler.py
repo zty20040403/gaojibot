@@ -36,7 +36,7 @@ class AttentionSchedulerTests(base.OfficialTurnFixture, unittest.IsolatedAsyncio
         ep=EndpointKey(runtime.loaded.account,'group','TEST_GROUP')
         with runtime.store.transaction() as c:
             c.execute("UPDATE qq_official_endpoints SET binding_state='active' WHERE endpoint_key=?",(ep.key,))
-        proactive=runtime.background_service.proactive
+        proactive=runtime.services.background_service.proactive
         manual_glance=proactive.glance
         proactive.glance=AsyncMock(return_value=None)  # only disable the runtime's worker
         now=[int(runtime.store.clock())]

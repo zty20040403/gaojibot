@@ -116,7 +116,7 @@ class NativeApplicationTests(unittest.IsolatedAsyncioTestCase):
                     project_root=root,env=env,logger=logging.getLogger('test-native-startup'))
                 # Private runner is synthetic; all PG stores, current account,
                 # owner, source, project factories and sender are real.
-                with patch('src.plugins.ai_chat.adapters.qq_official.runtime.OfficialRuntime',side_effect=runtime):
+                with patch('src.plugins.ai_chat.adapters.qq_official.composition.OfficialRuntime',side_effect=runtime):
                     try:
                         await host.start(app)
                         try:await asyncio.wait_for(fake.wait_ready(),10)
@@ -124,21 +124,21 @@ class NativeApplicationTests(unittest.IsolatedAsyncioTestCase):
                             if epoch_errors:raise epoch_errors[0]
                             raise
                         async with asyncio.timeout(10):
-                            while host.context.official_runtime.file_service is None:
+                            while host.context.accounts[account.key].services.file_service is None:
                                 await asyncio.sleep(.02)
-                        context=host.context;official=context.official_runtime;token=official._token
+                        context=host.context;entry=context.accounts[account.key];official=entry.adapter;token=official._token
                         async with asyncio.timeout(10):
-                            while not (await context.official_observability.sample())['healthy']:
+                            while not (await entry.services.diagnostics.sample())['healthy']:
                                 await asyncio.sleep(.02)
                         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test') as client:
                             response=await client.get('/health/qq-official')
                         self.assertEqual(response.status_code,200)
                         self.assertNotIn('TEST_',response.text)
                         self.assertIsInstance(context.console_store,SecurityStore)
-                        self.assertEqual(context.migration_service.baselines,{})
+                        self.assertEqual(entry.services.host.migration.baselines,{})
                         self.assertNotIn('approval_transport_connected',official.status())
-                        self.assertIs(official.file_service.token,token)
-                        self.assertIs(official.file_service.runtime,official)
+                        self.assertIs(official.services.file_service.token,token)
+                        self.assertIs(official.services.file_service.runtime,official)
                         self.assertEqual(token.account_key,account.key)
                         self.assertEqual(official.store.authority.account,account)
                         self.assertIs(official.store.binding.authority,official.store.authority)
@@ -152,10 +152,10 @@ class NativeApplicationTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIs(official.turn_consumer.store,official.store)
                         self.assertIs(official.turn_consumer.outbox,official.outbox)
                         self.assertIs(official.turn_consumer.journal,context.turn_journal)
-                        self.assertIs(official.agent_service.runtime,official)
-                        self.assertIs(official.agent_service.app,context)
-                        self.assertIs(official.agent_service.token,token)
-                        self.assertIs(official.agent_service.schedules.runtime,official)
+                        self.assertIs(official.services.agent_service.runtime,official)
+                        self.assertIs(official.services.agent_service.app,context)
+                        self.assertIs(official.services.agent_service.token,token)
+                        self.assertIs(official.services.agent_service.schedules.runtime,official)
                         with official.store.transaction() as cursor:
                             accounts=cursor.execute('SELECT account_key FROM qq_official_accounts').fetchall()
                         self.assertEqual([row['account_key'] for row in accounts],[account.key])

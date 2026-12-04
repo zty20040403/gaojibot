@@ -10,6 +10,7 @@ import unittest
 import httpx
 
 from src.bot_storage import DatabaseCalls
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.background_delivery import present
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
@@ -74,12 +75,12 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
         profile = ModelProfile(name='TEST_MODEL', provider='test', protocol='openai-chat',
             model='TEST_MODEL', base_url='http://127.0.0.1', api_key_required=False)
         store = SimpleNamespace(transaction=f.tx, admitted=f.admission, clock=lambda: f.now)
-        runtime = SimpleNamespace(store=store, jobs=f.jobs, _calls=calls, sender=None, file_service=None, media_service=None,
+        runtime = SimpleNamespace(store=store, jobs=f.jobs, _calls=calls, sender=None, services=AccountServices(),
             outbox=OfficialSendStore(deliveries, admission=f.admission, clock=lambda: f.now))
         manager = SimpleNamespace(_conversation_locks={},ensure_default=AsyncMock(return_value={'sandbox_id': 's123abc'}),
             write_file=AsyncMock(), read_file=AsyncMock(return_value=b'TEST_REPORT'),
             start_owned=AsyncMock(), _guest_exec=AsyncMock(return_value=(0, b'', b'')))
-        app = SimpleNamespace(logger=logging.getLogger(__name__), official_runtime=runtime, db_call=calls,
+        app = SimpleNamespace(logger=logging.getLogger(__name__), accounts={f.account.key: AccountRuntime(runtime, runtime.outbox, runtime.services)}, db_call=calls,
             model_catalog=ModelCatalog({'TEST_MODEL': profile}, default_profile='TEST_MODEL'),
             sandbox_manager=manager, settings=replace(settings, search_enabled=False),
             conversations=conversations, message_ledger=f.ledger, usage_store=usage,model_billing=ModelBilling(f.database),
@@ -97,7 +98,7 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
             app.settings = replace(app.settings,semantic_enabled=True)
             app.semantic_recall = SemanticRecallService(embedder,backend)
         service = OfficialBackgroundAgents(runtime, f.token, app)
-        runtime.agent_service = service
+        runtime.services.agent_service = service
         source = dict(account_key=f.account.key, endpoint_key=f.endpoint.key, actor_key=f.actor.key,
             scope_key=f.endpoint.scope.key, source_execution_id=handle.execution_id,
             canonical_message_id=f.message.canonical_message_id, native_message_id='TEST_INPUT',
@@ -106,7 +107,7 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
         from src.plugins.ai_chat.platform_delivery.executions import ExecutionBinding
         life = ExecutionBinding(f.token, handle, f.admission)
         turn = TurnState(ToolContext(SimpleNamespace(context=app), inbound=inbound,
-            platform=SimpleNamespace(account=f.account, execution=life)), model_profile=profile)
+            platform=SimpleNamespace(account=f.account, execution=life, application_services=runtime.services)), model_profile=profile)
         f.query('INSERT INTO conversation_settings(scope_key,agent_timeout_hours) VALUES (?,1)',(f.endpoint.scope.key,))
         turn.search_terms = ['TEST question']
         turn.search_found = ['https://example.test/found?token=TEST_SECRET']
@@ -247,7 +248,7 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
             encoded = script.split('printf %s ', 1)[1].split(' | base64 -d', 1)[0]
             self.assertEqual(base64.b64decode(encoded).decode(), structured_report)
             self.assertEqual(row['state'], 'completed')
-            runtime.file_service = SimpleNamespace(generation=SimpleNamespace(background=AsyncMock()))
+            runtime.services.file_service = SimpleNamespace(generation=SimpleNamespace(background=AsyncMock()))
             with patch('src.plugins.ai_chat.adapters.qq_official.background_delivery.ask_deepseek_with_tools', new=AsyncMock()) as foreground:
                 with patch.object(runtime.outbox, 'enqueue', side_effect=RuntimeError('TEST enqueue failure')):
                     with self.assertRaisesRegex(RuntimeError, 'TEST enqueue failure'):
@@ -264,7 +265,7 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
                 f.admitted = True
                 await present(service, row)
                 foreground.assert_not_awaited()
-                runtime.file_service.generation.background.assert_not_awaited()
+                runtime.services.file_service.generation.background.assert_not_awaited()
                 with self.assertRaises(PermissionError):
                     await present(service, row)
             self.assertEqual(service.store.get(number)['report'], structured_report)
@@ -285,11 +286,11 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
         if cancelled:
             service.store.update(number, state='cancelled')
             row = service.store.get(number)
-        runtime.file_service = SimpleNamespace(generation=SimpleNamespace(background=AsyncMock()))
+        runtime.services.file_service = SimpleNamespace(generation=SimpleNamespace(background=AsyncMock()))
         with patch('src.plugins.ai_chat.adapters.qq_official.background_delivery.ask_deepseek_with_tools', new=AsyncMock()) as foreground:
             await present(service, row)
             foreground.assert_not_awaited()
-            runtime.file_service.generation.background.assert_not_awaited()
+            runtime.services.file_service.generation.background.assert_not_awaited()
             with self.assertRaises(PermissionError):
                 await present(service, row)
         self.assertEqual(service.store.get(number)['report'], row['report'])

@@ -78,9 +78,7 @@ def register_http_surfaces(
                 database=context.database,
                 telemetry=telemetry,
                 console_store=context.console_store,
-                official_observability=lambda: getattr(context,'official_observability',None),
-                official_runtime=lambda: getattr(context,'official_runtime',None),
-                official_file_service=lambda: getattr(getattr(context, "official_runtime", None), "file_service", None),
+                accounts=context.accounts,
             ),
             path=settings.admin_path,
         )

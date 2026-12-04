@@ -3,6 +3,12 @@ from __future__ import annotations
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from .context import AdminRouteContext, authorize
+from ..platform_types import AccountKey
+
+
+def diagnostics(accounts):
+    return next((account.services.diagnostics for key, account in accounts.items()
+        if AccountKey.parse(key).platform == 'qq-official'), None)
 
 
 def create_router(context: AdminRouteContext):
@@ -13,9 +19,8 @@ def create_router(context: AdminRouteContext):
         authorize()
         if request.query_params:
             raise HTTPException(400,'Official diagnostics unavailable')
-        getter=context.services.official_observability
         try:
-            service=getter() if callable(getter) else None
+            service=diagnostics(context.services.accounts)
             value=service.snapshot() if service is not None else None
         except Exception:
             value=None
@@ -30,8 +35,7 @@ def create_router(context: AdminRouteContext):
         try:
             limit=int(request.query_params.get('limit','20'))
             if str(limit)!=request.query_params.get('limit','20'):raise ValueError()
-            getter=context.services.official_observability
-            service=getter() if callable(getter) else None
+            service=diagnostics(context.services.accounts)
             if service is None:raise ValueError()
             value=await service.details(section=request.query_params.get('section','executions'),limit=limit,
                 cursor=request.query_params.get('cursor'))

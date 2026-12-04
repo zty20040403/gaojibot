@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import struct
 from types import SimpleNamespace
+from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import wave
@@ -73,7 +74,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.links = TakeoverLinks()
         store = MagicMock()
         store.authority = OwnerAuthority(account=ACCOUNT, owner_c2c_ids=('TEST_OWNER',))
-        self.app = SimpleNamespace(settings=SETTINGS, official_runtime=SimpleNamespace(store=store),
+        self.app = SimpleNamespace(settings=SETTINGS,
+                                   accounts={ACCOUNT.key: AccountRuntime(SimpleNamespace(store=store), None, AccountServices())},
                                    voice_calls=self.links, db_call=db_call)
         self.sender = Mock(spec=ProgressEmitter, say=AsyncMock(return_value={'ok': True}))
 

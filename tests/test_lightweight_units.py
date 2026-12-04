@@ -201,7 +201,7 @@ class HostResidentAndWakeTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
 
     async def test_present_wake_opens_wake_session_and_never_posts_raw_task_text(self):
         wake = AsyncMock(return_value=None)
-        self.service.runtime.file_service = SimpleNamespace(generation=SimpleNamespace(wake=wake))
+        self.service.runtime.services.file_service = SimpleNamespace(generation=SimpleNamespace(wake=wake))
         with patch(
             'src.plugins.ai_chat.adapters.qq_official.background_delivery.ask_deepseek_with_tools',
             new=AsyncMock(side_effect=RuntimeError('TEST model down')),

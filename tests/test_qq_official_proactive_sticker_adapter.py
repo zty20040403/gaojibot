@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.plugins.ai_chat.media.types import MediaDenied
+from src.plugins.ai_chat.application.accounts import AccountServices
 from src.plugins.ai_chat.adapters.qq_official.media_runtime import MediaConfig, OfficialMediaService
 from src.plugins.ai_chat.adapters.qq_official.proactive_ingress import ProactiveIngress
 
@@ -24,7 +25,7 @@ class StickerAdapterTests(unittest.IsolatedAsyncioTestCase):
             return fn(*args)
         library = SimpleNamespace(find_stickers=lambda query, limit: [
             SimpleNamespace(handle='media#1'), SimpleNamespace(handle='media#2')])
-        runtime = SimpleNamespace(_token=token, _stopping=False, file_service=object(), _calls=calls)
+        runtime = SimpleNamespace(_token=token, _stopping=False, services=AccountServices(file_service=object()), _calls=calls)
         service = OfficialMediaService(runtime, token,
             SimpleNamespace(media_library=library, settings=SimpleNamespace(media_max_vision_bytes=100)),
             MediaConfig(stickers=True))

@@ -135,9 +135,9 @@ class AdminRealtimeMonitor:
                     )
                     database_counters = counters
 
-                getter = self.services.official_observability
+                from .official_observability import diagnostics
                 try:
-                    service = getter() if callable(getter) else None
+                    service = diagnostics(self.services.accounts)
                     official = service.snapshot() if service is not None else {}
                 except Exception:
                     official = {"healthy": False}

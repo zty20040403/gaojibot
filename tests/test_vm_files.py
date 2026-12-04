@@ -24,7 +24,7 @@ class VMFileHTTPTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         self.runtime = self.service.runtime
         self.runtime.deliveries,self.runtime.outbox = self.deliveries,self.outbox
         self.runtime._token,self.runtime._stopping = self.token,False
-        self.files = self.runtime.file_service = FileServices(self.runtime,self.token,self.rest,
+        self.files = self.runtime.services.file_service = FileServices(self.runtime,self.token,self.rest,
             FileServiceConfig(self.root/'private-files',self.manager,generation_enabled=True))
         self.addAsyncCleanup(self.files.close)
         self.work = self.root/'work'; self.work.mkdir()

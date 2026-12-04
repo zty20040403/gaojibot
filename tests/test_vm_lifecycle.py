@@ -10,6 +10,7 @@ import httpx
 from src.bot_storage.async_calls import DatabaseCalls
 from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration
+from src.plugins.ai_chat.application.accounts import AccountServices
 from src.plugins.ai_chat.background_tools import workspace_owner
 from src.plugins.ai_chat.config import settings
 from src.plugins.ai_chat.model_catalog import ModelCatalog,ModelProfile
@@ -32,12 +33,12 @@ class VMLifecycleTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         jobs = DurableJobStore(self.database); self.addCleanup(jobs.close)
         calls = DatabaseCalls(); self.addAsyncCleanup(calls.close)
         runtime = SimpleNamespace(store=SimpleNamespace(transaction=self.tx,admitted=lambda *_:True,clock=lambda:self.now),
-            jobs=jobs,_calls=calls,turn_locks={})
+            jobs=jobs,_calls=calls,turn_locks={},
+            services=AccountServices(host=SimpleNamespace(config=HostConfiguration(self.account))))
         profile = ModelProfile('TEST_MODEL','test','openai-chat','TEST_MODEL','https://example.invalid',api_key_required=False)
         app = SimpleNamespace(database=self.database,settings=replace(settings,background_gateway_port=free_port()),
             sandbox_manager=self.manager,logger=logging.getLogger(__name__),
-            model_preferences=SimpleNamespace(get_explicit=lambda _:None),model_catalog=ModelCatalog({'TEST_MODEL':profile},default_profile='TEST_MODEL'),
-            official_host=SimpleNamespace(config=HostConfiguration(self.account)))
+            model_preferences=SimpleNamespace(get_explicit=lambda _:None),model_catalog=ModelCatalog({'TEST_MODEL':profile},default_profile='TEST_MODEL'))
         self.service = OfficialBackgroundAgents(runtime,self.token,app)
         self.addAsyncCleanup(self.service.close)
         await self.service.start()
