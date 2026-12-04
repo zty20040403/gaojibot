@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import httpx
 
 from src.bot_storage.async_calls import DatabaseCalls
-from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
+from src.plugins.ai_chat.adapters.qq_official.background_factory import background_agents as OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration
 from src.plugins.ai_chat.application.accounts import AccountServices
 from src.plugins.ai_chat.background_tools import workspace_owner

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.plugins.ai_chat import sandbox_gaoji as cli
 from src.plugins.ai_chat import sandbox_gaoji_units as units_mod
-from src.plugins.ai_chat.adapters.qq_official.background_delivery import present_wake
+from src.plugins.ai_chat.application.background_delivery import present_wake
 from src.plugins.ai_chat.adapters.qq_official.vm_lifecycle import MAX_RESIDENT_CONTAINERS
 from tests import test_vm_lifecycle as vm_fixture
 from tests.qq_official_outbox_fixture import OutboxFixture
@@ -188,10 +188,10 @@ class HostResidentAndWakeTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
 
     async def test_present_wake_delivers_foreground_summary_to_outbox(self):
         with patch(
-            'src.plugins.ai_chat.adapters.qq_official.background_delivery.ask_deepseek_with_tools',
+            'src.plugins.ai_chat.application.background_delivery.ask_deepseek_with_tools',
             new=AsyncMock(return_value='后台命令跑完啦，结果一切正常。'),
         ), patch(
-            'src.plugins.ai_chat.adapters.qq_official.background_delivery.turn_window',
+            'src.plugins.ai_chat.application.background_delivery.turn_window',
             return_value=([], '', None),
         ):
             await present_wake(self.service, self.endpoint, '[gaoji-cmd-1 完成] $ make test\n退出码 0', unit='gaoji-cmd-1')
@@ -203,10 +203,10 @@ class HostResidentAndWakeTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
         wake = AsyncMock(return_value=None)
         self.service.runtime.services.file_service = SimpleNamespace(generation=SimpleNamespace(wake=wake))
         with patch(
-            'src.plugins.ai_chat.adapters.qq_official.background_delivery.ask_deepseek_with_tools',
+            'src.plugins.ai_chat.application.background_delivery.ask_deepseek_with_tools',
             new=AsyncMock(side_effect=RuntimeError('TEST model down')),
         ), patch(
-            'src.plugins.ai_chat.adapters.qq_official.background_delivery.turn_window',
+            'src.plugins.ai_chat.application.background_delivery.turn_window',
             return_value=([], '', None),
         ):
             await present_wake(self.service, self.endpoint, '[定时任务 #1 到点触发]\n任务要求：TEST_SECRET_TASK',
@@ -220,10 +220,10 @@ class HostResidentAndWakeTests(OutboxFixture, unittest.IsolatedAsyncioTestCase):
     async def test_present_wake_gets_the_foreground_tool_budget(self):
         model = AsyncMock(return_value='[silence]')
         with patch(
-            'src.plugins.ai_chat.adapters.qq_official.background_delivery.ask_deepseek_with_tools',
+            'src.plugins.ai_chat.application.background_delivery.ask_deepseek_with_tools',
             new=model,
         ), patch(
-            'src.plugins.ai_chat.adapters.qq_official.background_delivery.turn_window',
+            'src.plugins.ai_chat.application.background_delivery.turn_window',
             return_value=([], '', None),
         ):
             await present_wake(self.service, self.endpoint, '[定时任务 #1 到点触发]\n任务要求：TEST_PATROL',

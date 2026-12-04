@@ -7,7 +7,7 @@ from src.plugins.ai_chat.application.accounts import AccountServices
 import unittest
 from unittest.mock import patch
 
-from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
+from src.plugins.ai_chat.adapters.qq_official.background_factory import background_agents as OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.identity_store import observe_ready
 from src.plugins.ai_chat.adapters.qq_official.send_store import OfficialSendStore
 from src.plugins.ai_chat.delivery_types import SendReservation

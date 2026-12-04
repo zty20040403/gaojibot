@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from src.plugins.ai_chat.adapters.qq_official import background_delivery
+from src.plugins.ai_chat.application import background_delivery
 from src.plugins.ai_chat.adapters.qq_official.notes import NOTES
 from src.plugins.ai_chat.prompt import system_prompt
 from tests.test_qq_official_runtime_sender import verified_ready_platform
@@ -60,7 +60,7 @@ class BackgroundNotesTests(unittest.IsolatedAsyncioTestCase):
         profile = SimpleNamespace()
         app = SimpleNamespace(settings=SimpleNamespace(system_prompt='', style_examples=''),
             model_catalog=SimpleNamespace(resolve_preference=lambda _: profile))
-        service = SimpleNamespace(app=app, runtime=SimpleNamespace(),
+        service = SimpleNamespace(app=app, runtime=SimpleNamespace(), notes=NOTES,
             calls=AsyncMock(return_value=source), restore=Mock(), record_usage=AsyncMock())
         registry = SimpleNamespace(definitions=lambda _: [], execute=AsyncMock())
         row = {'job_id': 'TEST_JOB', 'profile': 'TEST_PROFILE'}

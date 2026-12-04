@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from src.bot_storage import DatabaseCalls
-from src.plugins.ai_chat.adapters.qq_official.background_agents import PROMPT, view
+from src.plugins.ai_chat.application.background_agents import PROMPT, view
 from src.plugins.ai_chat.background_jobs import BackgroundRunner, outcome_of
 from src.plugins.ai_chat.background_tools import BackgroundToolSession
 from src.plugins.ai_chat.config import settings

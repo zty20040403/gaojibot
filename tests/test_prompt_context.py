@@ -98,7 +98,7 @@ class PromptContextTests(unittest.TestCase):
 
     def test_stage0_honesty_uncertainty_and_live_source_rules(self):
         from src.plugins.ai_chat import prompt
-        from src.plugins.ai_chat.adapters.qq_official.background_agents import PROMPT as BG_PROMPT
+        from src.plugins.ai_chat.application.background_agents import PROMPT as BG_PROMPT
         text = prompt.system_prompt()
         self.assertIn("https://github.com/airKenneth/gaojibot", text)
         self.assertIn("/run/gaoji/source", text)

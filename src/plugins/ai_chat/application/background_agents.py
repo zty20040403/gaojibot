@@ -1,4 +1,4 @@
-"""Official QQ binding for background jobs run in the conversation VM."""
+"""Account-bound background jobs run in the conversation VM."""
 from dataclasses import dataclass
 import asyncio
 import base64
@@ -9,19 +9,19 @@ from contextlib import nullcontext
 from copy import deepcopy
 from types import SimpleNamespace
 
-from ...background_jobs import BackgroundJobs, BackgroundRunner, outcome_of
-from ...background_reports import text_report
-from ...background_tools import BackgroundToolSession, VM_ACTION_TOOLS, workspace_owner
-from ...job_gateway import JobGateway
-from ...pi_engine import BackgroundModelSettings, PiEngine, background_route, upstream_profile
-from ...conversation_scope import ConversationScope
-from ...message_ir import body_from_json, render_fallback_text
-from ...prompt_context import quote_evidence
-from ...tools.background import search_handoff
-from ...platform_types import ActorKey, EndpointKey, InboundMessage
+from ..background_jobs import BackgroundJobs, BackgroundRunner, outcome_of
+from ..background_reports import text_report
+from ..background_tools import BackgroundToolSession, VM_ACTION_TOOLS, workspace_owner
+from ..job_gateway import JobGateway
+from ..pi_engine import BackgroundModelSettings, PiEngine, background_route, upstream_profile
+from ..conversation_scope import ConversationScope
+from ..message_ir import body_from_json, render_fallback_text
+from ..prompt_context import quote_evidence
+from ..tools.background import search_handoff
+from ..platform_types import ActorKey, EndpointKey, InboundMessage
 from .job_actions import JobFileActions, receipt_details, receipt_summary
-from ...platform_delivery.lease import assert_epoch
-from ...conversation_keys import account_job_kind
+from ..platform_delivery.lease import assert_epoch
+from ..conversation_keys import account_job_kind
 
 
 # A guest-exec argument is capped at 128 KiB, and base64 grows it by a third.
@@ -92,8 +92,10 @@ def view(row, now):
         frontend_processed=row['delivered_at'] is not None)
 
 
-class OfficialBackgroundAgents:
-    def __init__(self, runtime, token, app):
+class BackgroundAgents:
+    def __init__(self, runtime, token, app, *, source_role, host_owner, vm_factory, render, notes, wake_source):
+        self.source_role, self.host_owner = source_role, host_owner
+        self.render, self.notes, self.wake_source = render, notes, wake_source
         self.runtime, self.token, self.app = runtime, token, app
         self.calls, self.clock = runtime._calls, runtime.store.clock
         self.store = BackgroundJobs(runtime.jobs, clock=self.clock)
@@ -116,8 +118,7 @@ class OfficialBackgroundAgents:
         )
         self.vm_lifecycle = None
         if getattr(getattr(app,'sandbox_manager',None),'backend',None) in {'vm','container'}:
-            from .vm_lifecycle import OfficialVMLifecycle
-            self.vm_lifecycle = OfficialVMLifecycle(transaction=runtime.store.transaction,lease=token,
+            self.vm_lifecycle = vm_factory(transaction=runtime.store.transaction,lease=token,
                 private_admission=runtime.store.admitted,manager=app.sandbox_manager,calls=self.calls,
                 gateway=self.gateway,logger=app.logger,clock=self.clock,runtime=runtime,app=app)
             self.vm_lifecycle.ask_handler = self.container_ask
@@ -129,8 +130,8 @@ class OfficialBackgroundAgents:
             logger=app.logger, engine=engine, clock=self.clock)
 
     def billing(self,channel):
-        from ...billing_context import BillingContext
-        from ...model_billing import BillingSource
+        from ..billing_context import BillingContext
+        from ..model_billing import BillingSource
         store = getattr(self.app,'model_billing',None)
         if store is None:return None
         row = channel.source
@@ -150,7 +151,7 @@ class OfficialBackgroundAgents:
                 or route['generation'] != row['endpoint_generation'] or route['route_epoch'] != row['route_epoch']
                 or not self.runtime.store.admitted(cursor, endpoint, actor)):
             raise PermissionError('后台任务的原会话或权限已改变。')
-        from ...platform_delivery.conversation_control import permitted
+        from ..platform_delivery.conversation_control import permitted
         if not scheduled and not permitted(cursor,endpoint,canonical=row['canonical_message_id'],
                 generation=row.get('conversation_generation')):
             raise PermissionError('会话已停止或任务属于停止前的回合。')
@@ -177,7 +178,7 @@ class OfficialBackgroundAgents:
                     project = arguments.get('fork_project', '')
                     if project and (not isinstance(project, str) or not re.fullmatch(r'[\w-]{1,80}', project) or resume_id is not None or workdir):
                         raise ValueError('fork_project 只填 /work/projects 下的项目名，不与 workdir 或 resume 一起使用。')
-                    from ...platform_delivery.conversation_control import state
+                    from ..platform_delivery.conversation_control import state
                     source = dict(source, actor_key=inbound.actor.key, native_message_id=inbound.native_message_id,
                         conversation_generation=state(cursor, inbound.endpoint)['stop_generation'],
                         source_execution_id=life.handle.execution_id)
@@ -215,11 +216,7 @@ class OfficialBackgroundAgents:
                     self.store.steer(number, inbound.endpoint.key, inbound.actor.key, str(arguments['message']))
                     return {'job': arguments['job'], 'steered': True}
                 if name == 'agent_cancel':
-                    authority = getattr(self.runtime.store, 'authority', None)
-                    is_privileged = inbound.platform_role in {'owner', 'admin'} or (
-                        authority is not None
-                        and authority.owner_for_actor(cursor, inbound.endpoint, inbound.actor) is not None
-                    )
+                    is_privileged = inbound.platform_role in {'owner', 'admin'} or self.host_owner(cursor, inbound.endpoint, inbound.actor)
                     if not is_privileged and row['actor_key'] != inbound.actor.key:
                         raise ValueError('只能停止自己发起的任务（群主或管理员可停止本群任意任务）。')
                     return {
@@ -246,8 +243,7 @@ class OfficialBackgroundAgents:
             endpoint, actor = self.check(cursor, row)
             message = cursor.execute('SELECT * FROM messages WHERE canonical_message_id=?',
                                      (row['canonical_message_id'],)).fetchone()
-            from .message_roles import source_role
-            role = source_role(cursor,endpoint,actor,row['canonical_message_id'],now=int(self.clock()))
+            role = self.source_role(cursor,endpoint,actor,row['canonical_message_id'],now=int(self.clock()))
         scope = ConversationScope.from_key(row['scope_key'])
         return InboundMessage(endpoint=endpoint, actor=actor, event_id=None,
             native_message_id=row['native_message_id'], sender_display=message['sender_display'], platform_role=role,
@@ -290,10 +286,8 @@ class OfficialBackgroundAgents:
         def shared_login():
             with self.runtime.store.transaction() as cursor:
                 check_transaction(cursor)
-                authority = getattr(self.runtime.store,'authority',None)
-                return inbound.platform_role in {'owner','admin'} or (authority is not None
-                    and authority.owner_for_actor(cursor,inbound.endpoint,inbound.actor) is not None)
-        from ...browser_policy import instructions as browser_instructions
+                return inbound.platform_role in {'owner','admin'} or self.host_owner(cursor,inbound.endpoint,inbound.actor)
+        from ..browser_policy import instructions as browser_instructions
         browser = browser_instructions(inbound.endpoint,
             shared_allowed=await self.calls(shared_login) if inbound.endpoint.kind=='group' else False)
         session = BackgroundToolSession(
@@ -316,7 +310,7 @@ class OfficialBackgroundAgents:
         session.tools += tuple(actions)
         session.turn.search_budget = lambda change: self.calls(update_search_budget, change)
         session.billing_context = self.billing(SimpleNamespace(source=row, current=current))
-        from ...background_video import VideoSession
+        from ..background_video import VideoSession
         session.video = VideoSession(self.app, inbound, current=current, check=check_transaction, job_id=job.job_id)
         session.tools += session.video.tools
         return session

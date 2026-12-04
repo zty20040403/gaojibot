@@ -8,7 +8,7 @@ from src.plugins.ai_chat.message_ir import MediaNode, MessageBody, TextNode, bod
 from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 
 from .binding import control_authorized, control_for_delivery
-from .job_actions import delivery_current
+from ...application.job_actions import delivery_current
 from ...platform_delivery.lease import assert_epoch
 from ...platform_delivery.outbox import DEFAULT_MAX_WAIT_SECONDS, OutboxStore, native_id, stored_body
 from ...execution_control import MigrationDenied

@@ -638,8 +638,8 @@ class OfficialRuntime:
             factory = self.turn_consumer_factory
             agent_worker = None
             if self.application is not None:
-                from .background_agents import OfficialBackgroundAgents
-                self.services.agent_service = OfficialBackgroundAgents(self, token, self.application)
+                from .background_factory import background_agents
+                self.services.agent_service = background_agents(self, token, self.application)
                 resources.push_async_callback(self.services.agent_service.close)
                 await self._calls(self.services.agent_service.store.recover, token.account_key)
                 await self.services.agent_service.start()

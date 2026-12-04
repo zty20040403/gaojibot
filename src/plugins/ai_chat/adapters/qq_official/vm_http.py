@@ -29,11 +29,12 @@ from .plans import enqueue_plan
 from .renderer import render_plan
 from ...delivery_types import OutboxInvariantError, digest, stable_json
 from .vm_api import VMDenied
+from ...application.vm_requests import REQUEST
 
 READ_TIMEOUT = 60
 EXPORT_SECONDS = 60
 ACTION_TTL = 300
-REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
 ROUTES = {"/vm/history": "history", "/vm/web-search": "web_search", "/vm/web-fetch": "web_fetch"}
 _READ_HANDLERS = {
     handler.definition["function"]["name"]: handler

@@ -7,7 +7,7 @@ import unittest
 
 from src.bot_storage import DatabaseCalls
 from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
-from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
+from src.plugins.ai_chat.adapters.qq_official.background_factory import background_agents as OfficialBackgroundAgents
 from src.plugins.ai_chat.platform_delivery.executions import ExecutionBinding, ExecutionFenceLost
 from src.plugins.ai_chat.application.platform_chat import PlatformChatService
 from src.plugins.ai_chat.config import settings

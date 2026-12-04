@@ -300,7 +300,7 @@ def build_turn_consumer(runtime, token, app):
 
         tasks = app.running_tasks
         if agents is not None:
-            from .background_agents import AgentCommands
+            from ...application.background_agents import AgentCommands
             tasks = AgentCommands(tasks, agents)
 
         async def browser(current, request):

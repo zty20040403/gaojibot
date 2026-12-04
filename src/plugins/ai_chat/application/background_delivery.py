@@ -4,20 +4,18 @@ from contextlib import nullcontext
 import hashlib
 from types import SimpleNamespace
 
-from ...agent_loop import AgentTrace, ask_deepseek_with_tools
-from ...application.turn_context import turn_window
-from ...background_tools import BackgroundPlatform
-from ...background_reports import report_notice
-from ...message_ir import MessageBody, TextNode
-from ...prompt import system_prompt
-from ...tool_policy import ToolCatalog, policy_for_tool
-from ...tools import neutral_registry_for
-from ...tools.background import DEFINITIONS
-from ...tools.state import ToolContext, TurnState
-from ...model_billing import scoped
+from ..agent_loop import AgentTrace, ask_deepseek_with_tools
+from .turn_context import turn_window
+from ..background_tools import BackgroundPlatform
+from ..background_reports import report_notice
+from ..message_ir import MessageBody, TextNode
+from ..prompt import system_prompt
+from ..tool_policy import ToolCatalog, policy_for_tool
+from ..tools import neutral_registry_for
+from ..tools.background import DEFINITIONS
+from ..tools.state import ToolContext, TurnState
+from ..model_billing import scoped
 from .job_actions import receipt_details, receipt_summary
-from .notes import NOTES
-from .renderer import render_plan
 
 
 async def present(service, row, *, question=None):
@@ -67,7 +65,7 @@ async def _present(service, row, *, question=None):
         with scoped(app,inbound.endpoint,'background_agent',inbound.actor,background_job_id=row['job_id'],
                 current=lambda:service.calls(current)):
             answer = await ask_deepseek_with_tools(prompt, tools, execute, profile=profile, trace=trace,
-                group_context=history, memory_context=memory, system_prompt=system_prompt(app.settings.system_prompt, examples=app.settings.style_examples, notes=NOTES),
+                group_context=history, memory_context=memory, system_prompt=system_prompt(app.settings.system_prompt, examples=app.settings.style_examples, notes=service.notes),
                 tool_catalog=ToolCatalog(tools, ignore_unknown_fields=True),
                 max_tool_rounds=24, max_total_calls=80, max_calls_per_round=24)
         if not answer or not answer.strip():
@@ -100,7 +98,7 @@ async def _enqueue(service, row, inbound, answer, *, question, expected_report=N
                 answer_with_receipts = answer
             if answer.strip() != '[silence]':
                 key = f"background:{row['job_id']}:" + ('result' if question is None else hashlib.sha256(question.encode()).hexdigest())
-                runtime.outbox.enqueue(service.token, rendered=render_plan(MessageBody((TextNode(0, answer_with_receipts),)), inbound.endpoint),
+                runtime.outbox.enqueue(service.token, rendered=service.render(MessageBody((TextNode(0, answer_with_receipts),)), inbound.endpoint),
                     requester=inbound.actor, logical_key=key, source_scope_key=row['scope_key'], purpose='background_result',
                     expires_at=int(service.clock()) + min(runtime.outbox.max_wait_seconds, 86400),
                     source_native_message_id=row['native_message_id'], source_canonical_message_id=row['canonical_message_id'],
@@ -116,43 +114,7 @@ async def present_wake(service, endpoint, text: str, *, unit: str = ''):
     app, runtime = service.app, service.runtime
 
     def check_and_prepare():
-        from ...platform_delivery.conversation_control import state
-        from ...platform_delivery.lease import assert_epoch
-        from ...platform_types import ActorKey, InboundMessage
-
-        with runtime.store.transaction() as cursor:
-            assert_epoch(cursor, service.token)
-            route = cursor.execute(
-                'SELECT * FROM qq_official_endpoints WHERE endpoint_key=?',
-                (endpoint.key,),
-            ).fetchone()
-            if route is None or endpoint.account.key != service.token.account_key:
-                raise PermissionError('唤醒目标会话不可用。')
-            if endpoint.kind == 'private':
-                peer = ActorKey(endpoint.account, 'c2c_user', '', endpoint.native_conversation_id)
-                if not runtime.store.admitted(cursor, endpoint, peer):
-                    raise PermissionError('私聊会话未准入。')
-            else:
-                peer = ActorKey(endpoint.account, 'group_member', endpoint.native_conversation_id, 'container')
-                if not runtime.store.admitted(cursor, endpoint, peer):
-                    raise PermissionError('群会话未准入。')
-            if state(cursor, endpoint)['stopped']:
-                raise PermissionError('会话已停止，本次唤醒不发言。')
-            inbound = InboundMessage(
-                endpoint=endpoint,
-                actor=peer,
-                event_id=None,
-                native_message_id='wake',
-                sender_display='system',
-                platform_role='member',
-                body=MessageBody((TextNode(0, text),)),
-                mentions_bot=False,
-                reply_to_native_message_id=None,
-                occurred_at=int(service.clock()),
-                reply_credential=None,
-                route_epoch=route['route_epoch'],
-            )
-            return inbound, peer
+        return service.wake_source(service, endpoint, text)
 
     inbound, requester = await service.calls(check_and_prepare)
     conv_pref = getattr(app.model_preferences, 'get_conversation_default', None)
@@ -203,7 +165,7 @@ async def present_wake(service, endpoint, text: str, *, unit: str = ''):
                 trace=trace,
                 group_context=history,
                 memory_context=memory,
-                system_prompt=system_prompt(custom_persona or app.settings.system_prompt, examples=app.settings.style_examples, notes=NOTES),
+                system_prompt=system_prompt(custom_persona or app.settings.system_prompt, examples=app.settings.style_examples, notes=service.notes),
                 tool_catalog=ToolCatalog(
                     tools,
                     ignore_unknown_fields=True,
@@ -251,7 +213,7 @@ async def present_wake(service, endpoint, text: str, *, unit: str = ''):
         with runtime.store.transaction() as cursor:
             runtime.outbox.enqueue(
                 service.token,
-                rendered=render_plan(MessageBody((TextNode(0, answer),)), endpoint),
+                rendered=service.render(MessageBody((TextNode(0, answer),)), endpoint),
                 requester=requester,
                 logical_key=logical_key,
                 source_scope_key=endpoint.scope.key,

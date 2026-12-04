@@ -1,9 +1,8 @@
 """Commit each due reminder or background job together with its next occurrence."""
 import json
 
-from ...message_ir import MessageBody, MentionNode, TextNode
-from ...schedules import Schedules, next_time
-from .renderer import render_plan
+from ..message_ir import MessageBody, MentionNode, TextNode
+from ..schedules import Schedules, next_time
 
 
 class ScheduleRuntime:
@@ -72,7 +71,7 @@ class ScheduleRuntime:
                 return
             source = json.loads(row['source_json'])
             endpoint, actor = self.agents.check(cursor, source, scheduled=True)
-            from ...platform_delivery.conversation_control import state
+            from ..platform_delivery.conversation_control import state
             current = state(cursor,endpoint)
             if current['stopped']:
                 due = next_time(cron=row['cron'],now=now) if row['cron'] else None
@@ -92,11 +91,11 @@ class ScheduleRuntime:
                 if endpoint.kind == 'group':
                     nodes.insert(0, MentionNode(0, actor.native_user_id, ''))
                 self.runtime.outbox.enqueue(self.agents.token,
-                    rendered=render_plan(MessageBody(tuple(nodes)), endpoint, allowed_mentions=frozenset({actor})),
+                    rendered=self.agents.render(MessageBody(tuple(nodes)), endpoint, allowed_mentions=frozenset({actor})),
                     requester=actor, logical_key=key, source_scope_key=row['scope_key'], purpose='background_result',
                     source_native_message_id='', source_canonical_message_id=source['canonical_message_id'],
                     expires_at=now + min(self.runtime.outbox.max_wait_seconds, 86400), transaction_cursor=cursor)
-                self.agents.app.usage_store.record(scope_key=row['scope_key'], source='reminder', provider='qq-official',
+                self.agents.app.usage_store.record(scope_key=row['scope_key'], source='reminder', provider=endpoint.account.platform,
                     model='', input_tokens=0, output_tokens=0, occurred_at=now, transaction_cursor=cursor)
                 woken = None
             due = next_time(cron=row['cron'], now=now) if row['cron'] else None

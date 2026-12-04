@@ -169,7 +169,7 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(json.loads(conflict.text.strip().splitlines()[-1])['ok'])
                 missing = await invoke('send_file', {'path': '/work/missing.pdf', 'request_id': 'TEST_MISSING'})
                 self.assertFalse(missing['ok'])
-                from src.plugins.ai_chat.adapters.qq_official.job_actions import receipt_details
+                from src.plugins.ai_chat.application.job_actions import receipt_details
                 with app.accounts[row['account_key']].adapter.store.transaction() as cursor:
                     self.assertEqual(len(receipt_details(cursor, row)), 3)
                     for changed in ({'job_id': row['job_id'] + 1}, {'endpoint_key': 'TEST_OTHER_GROUP'},

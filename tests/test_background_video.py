@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from src.bot_storage import DatabaseCalls
-from src.plugins.ai_chat.adapters.qq_official.background_agents import OfficialBackgroundAgents
+from src.plugins.ai_chat.adapters.qq_official.background_factory import background_agents as OfficialBackgroundAgents
 from src.plugins.ai_chat.media.types import MediaDenied
 from src.plugins.ai_chat.config import settings
 from src.plugins.ai_chat.message_ir import MessageBody, MediaNode

@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from src.plugins.ai_chat.adapters.qq_official import background_agents
+from src.plugins.ai_chat.application import background_agents
+from src.plugins.ai_chat.adapters.qq_official.background_factory import background_agents as create_background_agents
 from src.plugins.ai_chat.config import Settings
 from src.plugins.ai_chat.pi_engine import PiEngine
 from src.plugins.ai_chat.platform_types import AccountKey
@@ -30,7 +31,7 @@ class PiFactoryTests(unittest.IsolatedAsyncioTestCase):
         app = SimpleNamespace(settings=settings, model_preferences=Mock(), logger=logging.getLogger(__name__),
             model_catalog=Mock(), sandbox_manager=SimpleNamespace(backend='container'))
         with patch('src.plugins.ai_chat.adapters.qq_official.vm_lifecycle.OfficialVMLifecycle'):
-            service = background_agents.OfficialBackgroundAgents(runtime, token, app)
+            service = create_background_agents(runtime, token, app)
         self.addAsyncCleanup(service.gateway.client.aclose)
         self.assertIsInstance(service.runner.engine, PiEngine)
         self.assertEqual(service.runner.engine.context_window, 128000)
