@@ -66,12 +66,12 @@ class M4ReviewTests(unittest.IsolatedAsyncioTestCase):
             async with verified_ready_platform() as fake:
                 runtime = await self.open_runtime(fake, app)
                 endpoint = await self.bound_group(fake, runtime)
-                for native, content in (("TEST_REVIEW_NO_OWNER_MODEL", "/model group other"),
-                                        ("TEST_REVIEW_NO_OWNER_EFFORT", "/effort group high")):
+                for native, content, denial in (("TEST_REVIEW_NO_OWNER_MODEL", "/model group other", "只能查看"),
+                                                ("TEST_REVIEW_NO_OWNER_EFFORT", "/effort group high", "未授权")):
                     await self.emit(fake, native=native, content=content, group=True)
                     await self.complete(native)
                     reply = next(item["payload"].get("markdown",{}).get("content",item["payload"].get("content","")) for item in fake.received if item["payload"].get("msg_id") == native)
-                    self.assertIn("未授权", reply)
+                    self.assertIn(denial, reply)
                 self.assertIsNone(app.model_preferences.get_scope_default(endpoint.scope))
                 self.assertIsNone(app.reasoning_preferences.get_scope_member_default(endpoint.scope))
                 await self.emit(fake, native="TEST_REVIEW_BOUND", content="TEST question", group=True)
@@ -151,7 +151,7 @@ class M4ReviewTests(unittest.IsolatedAsyncioTestCase):
                 completion.assert_not_called()
                 self.assertFalse(any(item["payload"].get("msg_id") == "TEST_REVIEW_REVOKED" for item in fake.received))
 
-    async def test_effort_obeys_actual_provider_and_only_the_owner_sets_the_model(self):
+    async def test_effort_obeys_actual_provider_and_models_are_global_or_per_group(self):
         app = self.application()
         app.model_catalog = ModelCatalog.from_json(json.dumps({"default": "supported", "profiles": {
             "supported": {"provider": "openai", "model": "TEST_GPT", "api_key_required": False},
@@ -187,14 +187,14 @@ class M4ReviewTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(app.model_preferences.get_global_default())
 
                 endpoint = await self.bound_group(fake, runtime, grant_owner=True)
-                # The owner's /model is the global model.
-                self.assertIn("已设置全局模型：`supported`", await command("/model supported", group=True))
-                self.assertEqual(app.model_preferences.get_global_default(), "supported")
+                # In a group, /model sets the group's own model, not the global one.
+                self.assertIn("已设置本群模型：`supported`", await command("/model supported", group=True))
+                self.assertEqual(app.model_preferences.get_scope_default(endpoint.scope), "supported")
+                self.assertIsNone(app.model_preferences.get_global_default())
                 self.assertIn("已设置", await command("/effort group high", group=True))
                 self.assertEqual(app.reasoning_preferences.get_scope_member_default(endpoint.scope), "high")
-                # A group's own default wins over the global model.
+                # The group's own model decides its effort levels.
                 await command("/model group unsupported", group=True)
-                await command("/model supported", group=True)
                 self.assertIn("不在宿主授权范围", await command("/effort group low", group=True))
                 self.assertEqual(app.reasoning_preferences.get_scope_member_default(endpoint.scope), "high")
                 self.assertIn("已恢复", await command("/effort group reset", group=True))

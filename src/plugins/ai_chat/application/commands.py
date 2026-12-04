@@ -90,10 +90,10 @@ class CommandPolicy:
     allow_effort_read: bool = False
     allow_effort_change: bool = False
     allow_group_default: bool = False
-    allow_effort_group_default: bool | None = None
     auto_effort: bool = False
-    # /model (without 群默认) reads and sets the one host-wide model, not a personal one.
-    global_model: bool = False
+    # No personal models: /model in a group reads and sets the group's own
+    # model, elsewhere the host-wide one.
+    shared_model: bool = False
 
 
 PolicyCallback = Callable[[InboundMessage], CommandPolicy | Awaitable[CommandPolicy]]
@@ -310,25 +310,26 @@ async def _setting_command(request: ParsedCommand, inbound: InboundMessage, serv
         return CommandResult("unavailable", "配置存储暂时不可用。")
     value = request.argument.strip()
     words = value.split(None, 1)
-    group_default = bool(words and words[0].casefold() in {"group", "群默认"})
-    if group_default:
-        group_allowed = (
-            policy.allow_group_default
-            if model or policy.allow_effort_group_default is None
-            else policy.allow_effort_group_default
-        )
-        if inbound.endpoint.kind != "group" or not group_allowed:
-            return CommandResult("denied", "宿主未授权修改当前入口的群默认配置。")
+    keyword = bool(words and words[0].casefold() in {"group", "群默认"})
+    if keyword:
         value = words[1].strip() if len(words) == 2 else ""
+    # A shared model: a group's /model is the group's own, elsewhere the host-wide one.
+    shared = model and policy.shared_model
+    group_default = keyword or (shared and inbound.endpoint.kind == "group")
+    global_model = shared and not group_default
+    if group_default:
+        if inbound.endpoint.kind != "group" or (value and not policy.allow_group_default):
+            if shared:
+                return CommandResult("denied", "本群模型只有 bot 主人和群主、管理员能改，其他人只能查看。")
+            return CommandResult("denied", "宿主未授权修改当前入口的群默认配置。")
     read_allowed = policy.allow_model_read if model else policy.allow_effort_read
-    change_allowed = policy.allow_model_change if model else policy.allow_effort_change
+    change_allowed = group_default or (policy.allow_model_change if model else policy.allow_effort_change)
     label = "模型" if model else "推理强度"
     default = policy.default_model if model else policy.default_effort
     options = policy.models if model else policy.efforts
     key = conversation_key(inbound)
     # Defaults are attached to the real endpoint, never a canonical alias.
     target_scope = inbound.endpoint.scope
-    global_model = model and policy.global_model and not group_default
     if not value:
         if not read_allowed:
             return CommandResult("denied", "宿主未授权查看此模型配置。")
@@ -347,8 +348,11 @@ async def _setting_command(request: ParsedCommand, inbound: InboundMessage, serv
         else:
             displayed = current if current in options else default if default in options else "宿主默认"
         if model:
-            return CommandResult("ok", f"## 当前模型\n\n`{displayed}`\n\n## 可用模型\n\n" +
-                _model_list(options, displayed) + "\n\n用 `/model <名字>` 切换")
+            inherited = "（本群未单独设置，跟随全局）" if shared and group_default and current is None else ""
+            usage = ("用 `/model <名字>` 切换本群模型，`/model 默认` 恢复跟随全局" if shared and group_default
+                     else "用 `/model <名字>` 切换")
+            return CommandResult("ok", f"## 当前模型\n\n`{displayed}`{inherited}\n\n## 可用模型\n\n" +
+                _model_list(options, displayed) + f"\n\n{usage}")
         selected = "auto" if current is None and policy.auto_effort else displayed
         available = options + ("auto",) if options else ()
         items = "\n".join(f"- `{name}`" + ("（当前）" if name == selected else "") for name in available) or "无"
@@ -356,7 +360,7 @@ async def _setting_command(request: ParsedCommand, inbound: InboundMessage, serv
         return CommandResult("ok", f"## 当前推理强度\n\n{shown}\n\n## 可用推理强度\n\n{items}\n\n用 `/effort <强度>` 切换")
     if not change_allowed:
         if global_model:
-            return CommandResult("denied", "模型由宿主 owner 统一设置，其他人只能查看。")
+            return CommandResult("denied", "全局模型由宿主 owner 设置，其他人只能查看。")
         return CommandResult("denied", "宿主未授权更改此模型配置。")
     reset = value.casefold() in (_RESETS if model else _EFFORT_RESETS)
     if not model and not reset:
@@ -379,5 +383,5 @@ async def _setting_command(request: ParsedCommand, inbound: InboundMessage, serv
         await _store(services, store.clear, key)
     else:
         await _store(services, store.set, key, value)
-    target = "全局" if global_model else "当前入口的群默认" if group_default else "本人当前会话的"
+    target = "全局" if global_model else "本群" if shared else "当前入口的群默认" if group_default else "本人当前会话的"
     return CommandResult("ok", f"已恢复{target}{label}。" if reset else f"已设置{target}{label}：`{value}`。")
