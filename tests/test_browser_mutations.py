@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock
 
 from tests import test_browser_runtime as base
 from tests.qq_official_outbox_fixture import OutboxFixture
-from src.plugins.ai_chat.adapters.qq_official.browser_mutations import mutate,BrowserActionUnknown
-from src.plugins.ai_chat.adapters.qq_official.browser_runtime import BrowserUnavailable
+from src.plugins.ai_chat.application.browser_mutations import mutate,BrowserActionUnknown
+from src.plugins.ai_chat.application.browser_runtime import BrowserUnavailable
 from src.plugins.ai_chat import sandbox_browser_actions as actions
 from src.plugins.ai_chat.application.commands import CommandServices,dispatch_command,parse_command
 

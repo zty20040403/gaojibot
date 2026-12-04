@@ -5,7 +5,7 @@ import time
 
 from ...background_tools import ContainerToolSession, workspace_owner
 from ...platform_types import EndpointKey
-from .browser_runtime import BrowserRuntime
+from ...application.browser_runtime import BrowserRuntime
 from ...platform_delivery.lease import assert_epoch
 from .vm_api import VMAPIAuthority, VMWriteAdmission
 from ...application.vm_credentials import VMCredentials

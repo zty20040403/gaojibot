@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import AsyncMock,patch
 
 from src.bot_storage import DatabaseCalls
-from src.plugins.ai_chat.adapters.qq_official.browser_runtime import BrowserRuntime,BrowserUnavailable
+from src.plugins.ai_chat.application.browser_runtime import BrowserRuntime,BrowserUnavailable
 from src.plugins.ai_chat.adapters.qq_official.vm_sessions import VMSessions
 from src.plugins.ai_chat.application.commands import CommandServices,dispatch_command,parse_command
 from src.plugins.ai_chat.background_tools import workspace_owner

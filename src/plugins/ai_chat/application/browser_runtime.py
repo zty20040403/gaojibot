@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from ...application.commands import CommandResult
-from ...background_tools import workspace_owner
-from ... import sandbox_browser_state as guest
+from .commands import CommandResult
+from ..background_tools import workspace_owner
+from .. import sandbox_browser_state as guest
 
 
 class BrowserUnavailable(RuntimeError):

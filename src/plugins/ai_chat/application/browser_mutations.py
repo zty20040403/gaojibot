@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from ... import sandbox_browser,sandbox_browser_state,sandbox_browser_actions
-from ...background_tools import workspace_owner
+from .. import sandbox_browser,sandbox_browser_state,sandbox_browser_actions
+from ..background_tools import workspace_owner
 from .browser_runtime import BrowserUnavailable
-from ...application.commands import CommandResult
+from .commands import CommandResult
 
 
 class BrowserActionUnknown(BrowserUnavailable):

@@ -11,8 +11,8 @@ from fastapi import Depends, HTTPException, Query, Request
 from src.bot_security.store import SecurityError
 from ..admin_security import SESSION_COOKIE,require_admin
 from ..admin_control import AdminVersionConflict
-from ..adapters.qq_official.browser_mutations import mutate,BrowserActionUnknown
-from ..adapters.qq_official.browser_runtime import BrowserUnavailable
+from ..application.browser_mutations import mutate,BrowserActionUnknown
+from ..application.browser_runtime import BrowserUnavailable
 from ..platform_types import EndpointKey
 from .context import mutation_context,mutation_payload
 from .contracts import AdminMutationContext,BrowserClearRequest
