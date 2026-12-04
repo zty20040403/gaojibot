@@ -165,7 +165,7 @@ class VMFileHTTPTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         async def slow(*args,**kwargs):
             await asyncio.Future()
         self.manager.export_artifact.side_effect = slow
-        with patch('src.plugins.ai_chat.adapters.qq_official.vm_http.EXPORT_SECONDS',0.05):
+        with patch('src.plugins.ai_chat.application.vm_http.EXPORT_SECONDS',0.05):
             self.assertEqual((await self.post()).status_code,502)
         self.manager.export_artifact.assert_awaited_once()
         self.assertEqual(self.lifecycle.http.active_exports,{})
