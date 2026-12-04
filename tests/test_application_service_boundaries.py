@@ -6,10 +6,10 @@ import unittest
 
 
 class ApplicationBoundaryTests(unittest.TestCase):
-    def test_application_package_does_not_import_adapters(self):
+    def test_shared_services_and_tools_do_not_import_adapters(self):
         root = Path(__file__).resolve().parents[1]
         package = root / 'src/plugins/ai_chat/application'
-        for path in sorted(package.rglob('*.py')):
+        for path in sorted([*package.rglob('*.py'), *(package.parent / 'tools').rglob('*.py')]):
             module = '.'.join(path.relative_to(root).with_suffix('').parts)
             parent = module.rsplit('.', 1)[0]
             for node in ast.walk(ast.parse(path.read_text())):

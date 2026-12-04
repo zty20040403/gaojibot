@@ -7,9 +7,36 @@ from src.plugins.ai_chat.adapters.qq_official.composition import start_account
 from src.plugins.ai_chat.application.accounts import AccountRuntime, AccountServices
 from src.plugins.ai_chat.platform_types import AccountKey
 from src.plugins.ai_chat.runtime import AppContext
+from src.plugins.ai_chat.application_diagnostics import start_application_diagnostics
 
 
 class AccountTests(unittest.IsolatedAsyncioTestCase):
+    def test_complete_account_keys_isolate_services_without_a_default(self):
+        first = AccountKey('qq-official', 'TEST_A', 'test')
+        second = AccountKey('qq-official', 'TEST_B', 'test')
+        a = AccountRuntime(object(), object(), AccountServices())
+        b = AccountRuntime(object(), object(), AccountServices())
+        accounts = {first.key: a, second.key: b}
+        self.assertIs(accounts[first.key], a)
+        self.assertIs(accounts[second.key], b)
+        self.assertIsNot(a.services, b.services)
+        with self.assertRaises(KeyError):
+            accounts[AccountKey('qq-official', 'TEST_MISSING', 'test').key]
+        self.assertTrue({'official_runtime', 'official_host', 'official_observability', 'migration_service'}
+            .isdisjoint(AppContext.__dataclass_fields__))
+
+    async def test_diagnostics_bind_each_existing_account_entry(self):
+        accounts = {}
+        for name in ('TEST_A', 'TEST_B'):
+            diagnostics = SimpleNamespace(start=AsyncMock())
+            adapter = SimpleNamespace(register_diagnostics=Mock(return_value=diagnostics))
+            accounts[AccountKey('qq-official', name, 'test').key] = AccountRuntime(adapter, object(), AccountServices())
+        app = object()
+        await start_application_diagnostics(app, SimpleNamespace(accounts=accounts))
+        for entry in accounts.values():
+            entry.adapter.register_diagnostics.assert_called_once_with(app, entry)
+            entry.services.diagnostics.start.assert_awaited_once()
+
     async def test_qq_composition_registers_the_same_account_instances(self):
         key = AccountKey('qq-official', 'TEST_APP', 'test')
         host = SimpleNamespace(migration=SimpleNamespace(start_native=AsyncMock()),
