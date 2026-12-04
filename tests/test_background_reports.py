@@ -17,6 +17,10 @@ class BackgroundReportTests(unittest.TestCase):
                                               '证据 2: /work/code.py:12 未核实'])
         self.assertEqual(text_report(REPORT.replace('结果：成功', '结果：部分完成'))['outcome'], '结果：部分完成')
 
+    def test_blank_lines_between_findings_are_ignored(self):
+        spaced = REPORT.replace('\n结论 2:', '\n\n结论 2:').replace('\n[/纯文本报告]', '\n \n[/纯文本报告]') + '\n\n'
+        self.assertEqual(text_report(spaced), text_report(REPORT))
+
     def test_damaged_text_report_never_falls_back_to_model_tools(self):
         for report in (REPORT + '\nTEST extra instruction', REPORT.replace('\n', '\r\n')):
             self.assertIn('格式不完整', report_notice(9, report))
@@ -28,6 +32,6 @@ class BackgroundReportTests(unittest.TestCase):
                        REPORT.replace('结论 2:', '结论 3:'), REPORT.replace('证据 2: /work/code.py:12 未核实\n', ''),
                        REPORT.replace('结果：成功', '结果：失败'), REPORT.replace('TEST second finding.', 'x' * 2001),
                        REPORT.replace('结论 1:', '结论 1：'), REPORT.replace('\n', '\r\n'),
-                       REPORT.replace('[/纯文本报告]', ''), REPORT + '\n\n'):
+                       REPORT.replace('[/纯文本报告]', '')):
             with self.subTest(report=report[:80]):
                 self.assertIsNone(text_report(report))

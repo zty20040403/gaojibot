@@ -10,7 +10,8 @@ _ITEM = re.compile(r'^(结论|证据) ([1-9][0-9]*): (\S.*)$')
 def text_report(report):
     if not isinstance(report, str) or len(report) > 2000 or '\r' in report or '\x00' in report:
         return None
-    lines = report.removesuffix('\n').split('\n')
+    # Models often put a blank line between findings; blank lines carry nothing.
+    lines = [line for line in report.split('\n') if line.strip()]
     if (len(lines) < 5 or lines[0] not in ('结果：成功', '结果：部分完成')
             or lines[1] != _START or lines[-1] != _END or (len(lines) - 3) % 2):
         return None
