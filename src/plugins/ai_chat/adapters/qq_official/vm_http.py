@@ -28,7 +28,7 @@ from ...platform_delivery.lease import assert_epoch
 from .plans import enqueue_plan
 from .renderer import render_plan
 from ...delivery_types import OutboxInvariantError, digest, stable_json
-from .vm_api import VMDenied
+from ...application.vm_api import VMDenied
 from ...application.vm_requests import REQUEST
 
 READ_TIMEOUT = 60
@@ -274,7 +274,7 @@ class VMHTTP:
                 expires_at=now + ACTION_TTL,
                 now=now,
                 purpose="unsolicited",
-                admission=self.sessions.private_admission,
+                admission=self.runtime.store.admitted,
                 source_generation=generation,
                 vm_request=meta,
             )
@@ -310,7 +310,7 @@ class VMHTTP:
                 expires_at=min(now + ACTION_TTL, uploaded.expires_at),
                 now=now,
                 purpose="unsolicited",
-                admission=self.sessions.private_admission,
+                admission=self.runtime.store.admitted,
                 source_generation=generation,
                 vm_request=meta,
             )

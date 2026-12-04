@@ -3,14 +3,12 @@ import asyncio
 from pathlib import Path
 import time
 
-from ...background_tools import ContainerToolSession, workspace_owner
-from ...platform_types import EndpointKey
-from ...application.browser_runtime import BrowserRuntime
-from ...platform_delivery.lease import assert_epoch
+from ..background_tools import ContainerToolSession, workspace_owner
+from ..platform_types import EndpointKey
+from .browser_runtime import BrowserRuntime
+from ..platform_delivery.lease import assert_epoch
 from .vm_api import VMAPIAuthority, VMWriteAdmission
-from ...application.vm_credentials import VMCredentials
-from .vm_http import VMHTTP
-from .vm_sessions import VMSessions
+from .vm_credentials import VMCredentials
 
 MAX_RESIDENT_CONTAINERS = 12
 WAKE_WINDOW_SECONDS = 600
@@ -18,9 +16,9 @@ MAX_WAKES_PER_WINDOW = 12
 UNIT_EXTS = ('.service', '.socket', '.timer', '.path', '.target')
 
 
-class OfficialVMLifecycle:
-    def __init__(self, *, transaction, lease, private_admission, manager, calls, gateway, logger, clock, runtime, app):
-        self.transaction, self.lease, self.manager, self.calls = transaction, lease, manager, calls
+class VMLifecycle:
+    def __init__(self, *, sessions, manager, calls, gateway, logger, clock, runtime, app, http_factory):
+        self.transaction, self.lease, self.manager, self.calls = sessions.transaction, sessions.lease, manager, calls
         self.gateway, self.logger, self.app = gateway, logger, app
         self.clock = clock
         self.ask_handler = None
@@ -28,11 +26,11 @@ class OfficialVMLifecycle:
         self.resident_sandboxes: set[str] = set()
         self.wake_tasks: set[asyncio.Task] = set()
         self.wake_timestamps: dict[str, list[float]] = {}
-        self.store = VMSessions(transaction, lease, private_admission=private_admission, clock=clock)
+        self.store = sessions
         self.credentials = VMCredentials(self.store, manager, calls, port=gateway.port)
         self.api = VMAPIAuthority(self.credentials, actions=VMWriteAdmission(self.store))
         self.browser = BrowserRuntime(self)
-        self.http = VMHTTP(self, runtime, app, logger)
+        self.http = http_factory(self, runtime, app, logger)
         self.closed, self.restoring = False, None
 
     def route(self, owner):

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 from src.plugins.ai_chat import sandbox_gaoji as cli
 from src.plugins.ai_chat import sandbox_gaoji_units as units_mod
 from src.plugins.ai_chat.application.background_delivery import present_wake
-from src.plugins.ai_chat.adapters.qq_official.vm_lifecycle import MAX_RESIDENT_CONTAINERS
+from src.plugins.ai_chat.application.vm_lifecycle import MAX_RESIDENT_CONTAINERS
 from tests import test_vm_lifecycle as vm_fixture
 from tests.qq_official_outbox_fixture import OutboxFixture
 

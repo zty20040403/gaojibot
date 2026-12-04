@@ -10,11 +10,11 @@ import secrets
 import time
 from uuid import UUID
 
-from ...background_tools import workspace_owner
-from ...platform_types import ActorKey, EndpointKey
-from ...sandbox import SANDBOX_ID_PATTERN
-from ...sandbox_identity import TOKEN
-from ...platform_delivery.lease import assert_epoch
+from ..background_tools import workspace_owner
+from ..platform_types import EndpointKey
+from ..sandbox import SANDBOX_ID_PATTERN
+from ..sandbox_identity import TOKEN
+from ..platform_delivery.lease import assert_epoch
 
 
 @dataclass(frozen=True)
@@ -55,8 +55,8 @@ def source(row):
 
 
 class VMSessions:
-    def __init__(self, transaction, lease, *, private_admission, clock=time.time):
-        self.transaction,self.lease,self.private_admission,self.clock = transaction,lease,private_admission,clock
+    def __init__(self, transaction, lease, *, endpoint_admission, clock=time.time):
+        self.transaction,self.lease,self.endpoint_admission,self.clock = transaction,lease,endpoint_admission,clock
 
     def _route(self, cursor, endpoint, *, rotate=False):
         # An action's shared fence keeps its authenticated VM token current until commit.
@@ -67,14 +67,7 @@ class VMSessions:
             (endpoint.key,)).fetchone()
         if row is None or row['membership_state']!='present' or row['binding_state']=='revoked':
             raise PermissionError('vm_endpoint_unavailable')
-        if endpoint.kind=='group':
-            allowed = row['binding_state']=='active'
-        else:
-            # This checks access to the private endpoint, NOT a caller identity.
-            # Programs do not acquire the peer's owner/operations privileges.
-            peer = ActorKey(endpoint.account,'c2c_user','',endpoint.native_conversation_id)
-            allowed = self.private_admission(cursor,endpoint,peer)
-        if not allowed:
+        if not self.endpoint_admission(cursor,endpoint,row):
             raise PermissionError('vm_endpoint_unavailable')
         return row
 

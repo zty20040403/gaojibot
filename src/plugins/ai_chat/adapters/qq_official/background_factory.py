@@ -17,9 +17,9 @@ def host_owner(store, cursor, endpoint, actor):
 
 
 def background_agents(runtime, token, app):
-    from .vm_lifecycle import OfficialVMLifecycle
+    from .vm_factory import vm_lifecycle
     return BackgroundAgents(runtime, token, app, source_role=source_role,
-        host_owner=partial(host_owner, runtime.store), vm_factory=OfficialVMLifecycle,
+        host_owner=partial(host_owner, runtime.store), vm_factory=vm_lifecycle,
         render=render_plan, notes=NOTES, wake_source=wake_input)
 
 

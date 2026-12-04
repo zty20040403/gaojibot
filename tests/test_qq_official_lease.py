@@ -20,7 +20,7 @@ from src.plugins.ai_chat.adapters.qq_official import identity_store
 from src.plugins.ai_chat.adapters.qq_official.authority import OwnerAuthority
 from src.plugins.ai_chat.adapters.qq_official.binding import BindingContext, BindingReducer, parse_binding_command
 from src.plugins.ai_chat.adapters.qq_official.inbox import OfficialInboxStore
-from src.plugins.ai_chat.adapters.qq_official.vm_sessions import VMSessions
+from src.plugins.ai_chat.adapters.qq_official.vm_factory import vm_sessions as VMSessions
 from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
 from src.qq_official.gateway import GatewayCheckpoint
 from tests.postgres_fixture import postgres_for_test

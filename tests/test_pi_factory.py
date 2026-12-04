@@ -30,7 +30,7 @@ class PiFactoryTests(unittest.IsolatedAsyncioTestCase):
             sandbox_backend='container', background_gateway_port=18640)
         app = SimpleNamespace(settings=settings, model_preferences=Mock(), logger=logging.getLogger(__name__),
             model_catalog=Mock(), sandbox_manager=SimpleNamespace(backend='container'))
-        with patch('src.plugins.ai_chat.adapters.qq_official.vm_lifecycle.OfficialVMLifecycle'):
+        with patch('src.plugins.ai_chat.adapters.qq_official.vm_factory.vm_lifecycle'):
             service = create_background_agents(runtime, token, app)
         self.addAsyncCleanup(service.gateway.client.aclose)
         self.assertIsInstance(service.runner.engine, PiEngine)

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from src.plugins.ai_chat.application.vm_credentials import VMCredentials
-from src.plugins.ai_chat.adapters.qq_official.vm_sessions import VMSessions
+from src.plugins.ai_chat.adapters.qq_official.vm_factory import vm_sessions as VMSessions
 from src.plugins.ai_chat.background_tools import workspace_owner
 from src.plugins.ai_chat.platform_types import EndpointKey
 from src.plugins.ai_chat.sandbox_identity import run

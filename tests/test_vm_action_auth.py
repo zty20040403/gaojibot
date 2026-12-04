@@ -7,7 +7,7 @@ from starlette.exceptions import HTTPException
 
 from tests import test_vm_credentials as fixture
 from tests.qq_official_outbox_fixture import OutboxFixture
-from src.plugins.ai_chat.adapters.qq_official.vm_api import VMAPIAuthority, VMWriteAdmission
+from src.plugins.ai_chat.application.vm_api import VMAPIAuthority, VMWriteAdmission
 
 
 class VMActionAuthTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):

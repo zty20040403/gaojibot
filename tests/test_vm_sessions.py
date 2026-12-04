@@ -7,7 +7,8 @@ from time import monotonic, sleep
 
 from tests.qq_official_outbox_fixture import OutboxFixture
 from src.plugins.ai_chat.platform_delivery.lease import LeaseLost
-from src.plugins.ai_chat.adapters.qq_official.vm_sessions import VMSessions, fingerprint
+from src.plugins.ai_chat.adapters.qq_official.vm_factory import vm_sessions as VMSessions
+from src.plugins.ai_chat.application.vm_sessions import fingerprint
 from src.plugins.ai_chat.platform_types import AccountKey, EndpointKey
 
 BOOT = '00000000-0000-4000-8000-000000000001'
