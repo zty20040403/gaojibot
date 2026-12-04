@@ -49,8 +49,8 @@ class IdentityStoreTests(unittest.TestCase):
     def provision(self, account):
         with self.tx() as cursor:
             cursor.execute("""INSERT INTO qq_official_accounts
-                (account_key,enabled,gateway_state,created_at,updated_at)
-                VALUES (?,TRUE,'idle',?,?)""", (account.key, NOW - 10, NOW - 10))
+                (account_key,platform,enabled,gateway_state,created_at,updated_at)
+                VALUES (?,?,TRUE,'idle',?,?)""", (account.key, account.platform, NOW - 10, NOW - 10))
 
     def make_lease(self, account):
         lease = DedicatedAccountLease(self.database.dsn, account, schema=self.database.schema, clock=lambda: NOW - 5)

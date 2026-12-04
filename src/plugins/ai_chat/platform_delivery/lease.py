@@ -55,7 +55,7 @@ _issued_lock = threading.RLock()
 
 
 def advisory_key_for(account: AccountKey) -> int:
-    if (not isinstance(account, AccountKey) or account.platform != "qq-official"
+    if (not isinstance(account, AccountKey) or account.platform == "onebot-v11"
             or not 1 <= len(account.key.encode("utf-8")) <= 512):
         raise LeaseUnavailable("Invalid official lease account")
     digest = hashlib.sha256(b"gaoji:qq-official:account-lease:v1\0" + account.key.encode("utf-8")).digest()

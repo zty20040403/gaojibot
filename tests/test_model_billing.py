@@ -24,8 +24,8 @@ class ModelBillingTests(unittest.TestCase):
         self.source = BillingSource(self.endpoint,'turn',self.actor)
         self.profile = replace(profile('test',api_key='TEST_PRIVATE_KEY'),pricing=ModelPricing('2','0.2','8'))
         with self.store.transaction() as cursor:
-            cursor.execute('''INSERT INTO qq_official_accounts(account_key,enabled,fencing_epoch,gateway_state,created_at,updated_at)
-                VALUES (?,TRUE,1,'active',1,1)''',(account.key,))
+            cursor.execute('''INSERT INTO qq_official_accounts(account_key,platform,enabled,fencing_epoch,gateway_state,created_at,updated_at)
+                VALUES (?,?,TRUE,1,'active',1,1)''',(account.key,account.platform))
             for physical,history in ((self.endpoint,self.history),(self.other,self.other)):
                 cursor.execute('''INSERT INTO qq_official_endpoints
                     (endpoint_key,account_key,kind,native_conversation_id,canonical_scope_key,binding_state,membership_state,created_at,updated_at)

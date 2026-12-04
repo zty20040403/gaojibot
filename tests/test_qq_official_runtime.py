@@ -225,8 +225,8 @@ class OfficialRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_busy_account_never_opens_gateway_and_stop_does_not_steal_lock(self):
         loaded = loaded_config()
         await asyncio.to_thread(self.query, """INSERT INTO qq_official_accounts
-            (account_key,enabled,gateway_state,created_at,updated_at) VALUES (?,TRUE,'idle',100,100) RETURNING account_key""",
-            (loaded.account.key,))
+            (account_key,platform,enabled,gateway_state,created_at,updated_at) VALUES (?,?,TRUE,'idle',100,100) RETURNING account_key""",
+            (loaded.account.key, loaded.account.platform))
         owner = DedicatedAccountLease(self.database.dsn, loaded.account, schema=self.database.schema)
         self.addCleanup(owner.close)
         token = await asyncio.to_thread(owner.acquire)

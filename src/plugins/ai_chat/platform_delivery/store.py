@@ -40,14 +40,18 @@ class AccountEndpointStore:
                 cursor.close()
 
     def ensure_account(self, account: AccountKey):
-        if account.platform != "qq-official" or len(account.key.encode()) > 512:
+        if account.platform == "onebot-v11" or len(account.key.encode()) > 512:
             raise ValueError("Invalid official account configuration")
         now = int(self.clock())
         with self.transaction() as cursor:
             cursor.execute("""INSERT INTO qq_official_accounts
-                (account_key,enabled,gateway_state,created_at,updated_at)
-                VALUES (?,TRUE,'idle',?,?) ON CONFLICT(account_key) DO NOTHING""",
-                (account.key, now, now))
+                (account_key,platform,enabled,gateway_state,created_at,updated_at)
+                VALUES (?,?,TRUE,'idle',?,?) ON CONFLICT(account_key) DO NOTHING""",
+                (account.key, account.platform, now, now))
+            row = cursor.execute("SELECT platform FROM qq_official_accounts WHERE account_key=?",
+                                 (account.key,)).fetchone()
+            if row['platform'] != account.platform:
+                raise IngressError("Account platform identity conflict")
 
     def unpause(self, account):
         with self.transaction() as cursor:

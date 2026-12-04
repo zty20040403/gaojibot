@@ -70,8 +70,8 @@ class OfficialDeliveryIsolationTests(_DatabaseTests):
         plan_id = uuid.uuid4().hex
         with self.tx() as cursor:
             cursor.execute("""INSERT INTO qq_official_accounts
-                (account_key,enabled,gateway_state,created_at,updated_at) VALUES (?,TRUE,'idle',?,?)
-                ON CONFLICT(account_key) DO NOTHING""", (endpoint.account.key, self.now - 1000, self.now - 1000))
+                (account_key,platform,enabled,gateway_state,created_at,updated_at) VALUES (?,?,TRUE,'idle',?,?)
+                ON CONFLICT(account_key) DO NOTHING""", (endpoint.account.key, endpoint.account.platform, self.now - 1000, self.now - 1000))
             cursor.execute("""INSERT INTO qq_official_endpoints
                 (endpoint_key,account_key,kind,native_conversation_id,canonical_scope_key,binding_state,membership_state,created_at,updated_at)
                 VALUES (?,?,?,?,?,'active','present',?,?) ON CONFLICT(endpoint_key) DO NOTHING""",

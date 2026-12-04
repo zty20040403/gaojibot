@@ -52,8 +52,8 @@ class QQOfficialIngestTests(unittest.TestCase):
     def provision(self, endpoint, *, binding=None, membership=None):
         with self.tx() as cursor:
             cursor.execute("""INSERT INTO qq_official_accounts
-                (account_key,enabled,fencing_epoch,gateway_state,created_at,updated_at)
-                VALUES (?,TRUE,1,'active',?,?) ON CONFLICT DO NOTHING""", (endpoint.account.key, NOW, NOW))
+                (account_key,platform,enabled,fencing_epoch,gateway_state,created_at,updated_at)
+                VALUES (?,?,TRUE,1,'active',?,?) ON CONFLICT DO NOTHING""", (endpoint.account.key, endpoint.account.platform, NOW, NOW))
             cursor.execute("""INSERT INTO qq_official_endpoints
                 (endpoint_key,account_key,kind,native_conversation_id,canonical_scope_key,
                  binding_state,membership_state,created_at,updated_at)

@@ -117,7 +117,7 @@ def create_router(context: AdminRouteContext) -> APIRouter:
         store = CaptionSettings(services.media_library.database)
         try:
             scope = ConversationScope.from_key(selection.scope_key)
-            if scope.account is None or scope.platform!='qq-official':raise ValueError('caption_scope_unavailable')
+            if scope.account is None:raise ValueError('caption_scope_unavailable')
             with store.transaction() as connection:
                 cursor = connection.cursor()
                 try:

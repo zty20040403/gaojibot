@@ -24,8 +24,8 @@ class OfficialBindingTests(unittest.TestCase):
         self.reducer = BindingReducer(b'FAKE-PEPPER-LOCAL-TEST-ONLY-123456789', epoch_guard=self.guard,
                                       authority=self.authority, clock=lambda: self.now)
         with self.tx() as cursor:
-            cursor.execute('INSERT INTO qq_official_accounts(account_key,fencing_epoch,created_at,updated_at) VALUES (?,1,?,?)',
-                           (self.account.key, self.now, self.now))
+            cursor.execute('INSERT INTO qq_official_accounts(account_key,platform,fencing_epoch,created_at,updated_at) VALUES (?,?,1,?,?)',
+                           (self.account.key, self.account.platform, self.now, self.now))
             self.seed_endpoint(cursor, self.private)
             self.seed_endpoint(cursor, self.group)
     @contextmanager
@@ -120,8 +120,8 @@ class OfficialBindingTests(unittest.TestCase):
         actor = ActorKey(foreign, 'group_member', 'TEST_FOREIGN', 'TEST_MEMBER')
         code = self.issue().effect.code
         with self.tx() as cursor:
-            cursor.execute('INSERT INTO qq_official_accounts(account_key,fencing_epoch,created_at,updated_at) VALUES (?,1,?,?)',
-                           (foreign.key, self.now, self.now))
+            cursor.execute('INSERT INTO qq_official_accounts(account_key,platform,fencing_epoch,created_at,updated_at) VALUES (?,?,1,?,?)',
+                           (foreign.key, foreign.platform, self.now, self.now))
             self.seed_endpoint(cursor, group)
         token = SimpleNamespace(account_key=foreign.key, epoch=1)
         self.assertEqual(self.consume(code, group, actor, token).status, 'invalid')

@@ -84,7 +84,7 @@ class CaptionSettings:
         if type(enabled) is not bool or type(daily_limit) is not int or not 0 <= daily_limit <= 10000:
             raise ValueError('invalid_caption_settings')
         scope = ConversationScope.from_key(scope_key)
-        if scope.platform!='qq-official' or scope.account is None:
+        if scope.account is None:
             raise ValueError('caption_scope_unavailable')
         endpoint = EndpointKey(scope.account,scope.kind,scope.native_conversation_id)
         with self.transaction() if transaction_cursor is None else nullcontext(transaction_cursor) as connection:

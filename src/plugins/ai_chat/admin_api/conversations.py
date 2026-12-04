@@ -90,7 +90,6 @@ def create_router(context):
             raise HTTPException(428,'请刷新会话设置并提供 If-Match')
         try:
             endpoint = EndpointKey.parse(selection.endpoint_key)
-            if endpoint.account.platform!='qq-official':raise ValueError
         except (TypeError,ValueError):
             raise HTTPException(404,'找不到该 QQ 会话') from None
         connection = services.database.store_connection()

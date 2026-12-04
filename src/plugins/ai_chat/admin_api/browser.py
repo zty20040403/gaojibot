@@ -20,10 +20,7 @@ from .contracts import AdminMutationContext,BrowserClearRequest
 
 def parse_endpoint(value):
     try:
-        endpoint = EndpointKey.parse(value)
-        if endpoint.account.platform != 'qq-official':
-            raise ValueError
-        return endpoint
+        return EndpointKey.parse(value)
     except (TypeError, ValueError):
         raise HTTPException(404, '找不到该 QQ 会话') from None
 

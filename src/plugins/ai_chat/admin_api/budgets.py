@@ -35,7 +35,6 @@ def create_router(context):
         if info.expected_version is None:raise HTTPException(428,'请刷新预算快照并提供其 If-Match')
         try:
             endpoint = EndpointKey.parse(selection.endpoint_key)
-            if endpoint.account.platform!='qq-official':raise ValueError
         except (TypeError,ValueError):raise HTTPException(404,'找不到该 QQ 会话') from None
         try:value = SETTINGS['daily_budget_usd'].validate('off' if selection.daily_budget_usd is None else selection.daily_budget_usd)
         except ValueError:raise HTTPException(400,'预算须为 off 或 0–1000000 的美元十进制，最多6位小数') from None

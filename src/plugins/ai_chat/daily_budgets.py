@@ -48,7 +48,7 @@ class BudgetState:
 
 
 def read_many(cursor,endpoints,*,now):
-    if len(endpoints)>500 or any(not isinstance(endpoint,EndpointKey) or endpoint.account.platform!='qq-official' for endpoint in endpoints):
+    if len(endpoints)>500 or any(not isinstance(endpoint,EndpointKey) for endpoint in endpoints):
         raise ValueError('budget_requires_physical_endpoint')
     start,end = interval(now)
     if not endpoints:return {}
@@ -79,7 +79,7 @@ def refresh(cursor,endpoint,*,now):
     work, but a second crossing that day must again invalidate it without issuing
     another notice. A restart never increments an already-recorded crossing.
     """
-    if not isinstance(endpoint,EndpointKey) or endpoint.account.platform!='qq-official':
+    if not isinstance(endpoint,EndpointKey):
         raise ValueError('budget_requires_physical_endpoint')
     account = cursor.execute('SELECT fencing_epoch FROM qq_official_accounts WHERE account_key=? FOR UPDATE',
         (endpoint.account.key,)).fetchone()

@@ -63,7 +63,7 @@ class ConversationScope:
                 raise ValueError("account must be an AccountKey")
             if self.account.platform != self.platform:
                 raise ValueError("scope and account platforms must match")
-        elif self.platform == "qq-official":
+        elif self.platform in {"qq-official", "discord"}:
             raise ValueError("official scopes require an account")
 
     @property

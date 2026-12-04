@@ -141,8 +141,8 @@ class MessageLedger:
             if identity_platform is not None and identity_platform != actor.account.platform:
                 raise ValueError("message actor differs from identity platform")
         official = (
-            source_endpoint.account.platform == "qq-official"
-            if source_endpoint is not None else scope.platform == "qq-official"
+            source_endpoint.account.platform in {"qq-official", "discord"}
+            if source_endpoint is not None else scope.platform in {"qq-official", "discord"}
         )
         if official and (actor is None or source_endpoint is None):
             raise ValueError("official messages require actor and source endpoint")
@@ -152,14 +152,15 @@ class MessageLedger:
             if direction == "outbound" and actor.identity_kind != "bot":
                 raise ValueError("official outbound messages require the actual bot author")
         source_key = self._source_key(scope, source_endpoint)
-        native_message_id = str(native_message_id) if official else str(native_message_id).strip()
-        sender_native_user_id = str(sender_native_user_id) if official else str(sender_native_user_id).strip()
+        structured = official or (source_endpoint is not None and source_endpoint.account.platform != "onebot-v11")
+        native_message_id = str(native_message_id) if structured else str(native_message_id).strip()
+        sender_native_user_id = str(sender_native_user_id) if structured else str(sender_native_user_id).strip()
         sender_display = sender_display.strip() or (
             "群成员" if sender_native_user_id else "未知用户"
         )
         occurred_at = int(occurred_at or time.time())
         reply_to_native_message_id = (
-            (str(reply_to_native_message_id) if official else str(reply_to_native_message_id).strip())
+            (str(reply_to_native_message_id) if structured else str(reply_to_native_message_id).strip())
             if reply_to_native_message_id
             else None
         )
@@ -586,8 +587,9 @@ class MessageLedger:
                 return None
             actor = ActorKey(endpoint.account, "user", "", identity[0])
             return (actor, identity[1]) if actor.matches_endpoint(endpoint) else None
-        kind = "group_member" if endpoint.kind == "group" else "c2c_user"
-        namespace = endpoint.native_conversation_id if endpoint.kind == "group" else ""
+        kind = ("user" if endpoint.account.platform == "discord"
+                else "group_member" if endpoint.kind == "group" else "c2c_user")
+        namespace = endpoint.native_conversation_id if kind == "group_member" else ""
         with self._lock:
             rows = self._connection.execute(
                 """SELECT native_user_id, display_name FROM principal_identities
@@ -603,7 +605,7 @@ class MessageLedger:
 
     @staticmethod
     def _require_legacy_platform(platform: str) -> None:
-        if platform == "qq-official":
+        if platform in {"qq-official", "discord"}:
             raise ValueError("official identities require an ActorKey")
 
     @staticmethod
@@ -616,7 +618,7 @@ class MessageLedger:
     @staticmethod
     def _source_key(scope: ConversationScope, endpoint: EndpointKey | None) -> str:
         if endpoint is None:
-            if scope.platform == "qq-official":
+            if scope.platform in {"qq-official", "discord"}:
                 raise ValueError("official native message lookup requires its source endpoint")
             return ""
         # Only the matching legacy lane used the empty source namespace. A
@@ -875,6 +877,8 @@ class MessageLedger:
                     source_endpoint.native_conversation_id if source_endpoint.kind == "group" else "",
                     native_user_id,
                 )
+            elif actor.account.platform == "discord" and actor.identity_kind == "bot":
+                mention_actor = ActorKey(actor.account, "user", "", native_user_id)
             else:
                 if actor.identity_kind == "c2c_user" and native_user_id != actor.native_user_id:
                     return None

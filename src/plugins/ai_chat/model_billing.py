@@ -27,7 +27,7 @@ class BillingSource:
     background_job_id: int | None = None
 
     def __post_init__(self):
-        if not isinstance(self.endpoint,EndpointKey) or self.endpoint.account.platform!='qq-official':
+        if not isinstance(self.endpoint,EndpointKey):
             raise ValueError('billing_requires_physical_endpoint')
         if self.purpose not in {'turn','proactive','ocr','image_caption','video','background_agent','memory','semantic_index'}:
             raise ValueError('invalid_billing_purpose')

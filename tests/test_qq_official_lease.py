@@ -60,8 +60,8 @@ class _LeaseFixture(unittest.TestCase):
     def provision(self, account, *, enabled=True, state="idle"):
         with self.tx() as cursor:
             cursor.execute("""INSERT INTO qq_official_accounts
-                (account_key,enabled,gateway_state,created_at,updated_at) VALUES (?,?,?,?,?)""",
-                (account.key, enabled, state, 100, 100))
+                (account_key,platform,enabled,gateway_state,created_at,updated_at) VALUES (?,?,?,?,?,?)""",
+                (account.key, account.platform, enabled, state, 100, 100))
 
     def lease(self, account=None, **kwargs):
         lease = DedicatedAccountLease(self.database.dsn, account or self.account,
@@ -128,8 +128,8 @@ class LeaseTests(_LeaseFixture):
             connection.execute(sql.SQL("CREATE TABLE {}.qq_official_accounts (LIKE {}.qq_official_accounts INCLUDING ALL)")
                                .format(sql.Identifier(other_schema), sql.Identifier(self.database.schema)))
             connection.execute(sql.SQL("""INSERT INTO {}.qq_official_accounts
-                (account_key,enabled,gateway_state,created_at,updated_at) VALUES (%s,TRUE,'idle',100,100)""")
-                .format(sql.Identifier(other_schema)), (self.account.key,))
+                (account_key,platform,enabled,gateway_state,created_at,updated_at) VALUES (%s,%s,TRUE,'idle',100,100)""")
+                .format(sql.Identifier(other_schema)), (self.account.key, self.account.platform))
         first = self.lease()
         second = DedicatedAccountLease(self.database.dsn, self.account, schema=other_schema)
         self.addCleanup(second.close)

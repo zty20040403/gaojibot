@@ -85,7 +85,7 @@ def change(cursor, endpoint, name, value, *, actor, now, expected_version=None):
     Join the same account -> resource -> settings lock order as admin writers.
     Never take a history scope or an SQL identifier from untrusted input.
     """
-    if not isinstance(endpoint,EndpointKey) or endpoint.account.platform!='qq-official' or name not in SETTINGS:
+    if not isinstance(endpoint,EndpointKey) or name not in SETTINGS:
         raise ValueError('invalid_conversation_setting')
     item = SETTINGS[name]; value = item.validate(value)
     if expected_version is not None and (type(expected_version) is not int or expected_version<0):

@@ -159,7 +159,7 @@ class OwnedSandboxExecutor:
         background = getattr(binding,'allows_missing_native_source',None)
         valid_native = (isinstance(native,str) and bool(native)) or (native is None
             and callable(background) and background() is True)
-        if (not isinstance(endpoint, EndpointKey) or endpoint.account.platform != 'qq-official'
+        if (not isinstance(endpoint, EndpointKey)
                 or not isinstance(actor, ActorKey) or not actor.matches_endpoint(endpoint)
                 or actor.identity_kind == 'bot' or not isinstance(source, str) or not source
                 or len(source.encode('utf-8')) > 2048 or type(deadline) is not int

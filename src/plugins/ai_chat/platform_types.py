@@ -148,6 +148,8 @@ class ActorKey:
             )
         if self.account.platform == "onebot-v11":
             return endpoint.kind == "group" or self.native_user_id == endpoint.native_conversation_id
+        if self.account.platform == "discord":
+            return self.identity_kind in {"user", "bot"} and not self.identity_namespace
         # New adapters must explicitly establish one of these identity domains.
         if self.identity_kind == "group_member":
             return endpoint.kind == "group" and self.identity_namespace == endpoint.native_conversation_id
@@ -194,7 +196,7 @@ def _validate_target(
 ) -> None:
     # The actor on these requests is the human requesting work. A separately
     # established bot author may be used only when recording an outbound result.
-    if isinstance(actor, ActorKey) and actor.account.platform == "qq-official" and actor.identity_kind == "bot":
+    if isinstance(actor, ActorKey) and actor.account.platform in {"qq-official", "discord"} and actor.identity_kind == "bot":
         raise ValueError("bot authors cannot be inbound or send request actors")
     if not isinstance(actor, ActorKey) or not actor.matches_endpoint(endpoint):
         raise ValueError("actor identity domain does not match endpoint")
@@ -266,8 +268,6 @@ class BackgroundToolSource:
 
     def __post_init__(self) -> None:
         _validate_target(self.endpoint, self.actor, None)
-        if self.endpoint.account.platform != "qq-official":
-            raise ValueError("background tool source requires an official account")
         if self.source_kind not in {"subagent", "routine", "project"}:
             raise ValueError("unsupported background tool source")
         _text(self.source_ref, "source_ref")

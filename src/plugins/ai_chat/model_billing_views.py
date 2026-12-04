@@ -29,7 +29,7 @@ def metrics(row):
 
 
 def windows(cursor,endpoint,*,now):
-    if not isinstance(endpoint,EndpointKey) or endpoint.account.platform!='qq-official':
+    if not isinstance(endpoint,EndpointKey):
         raise ValueError('billing_requires_physical_endpoint')
     if type(now) is not int or not 0<=now<=2**63-1:raise ValueError('invalid_billing_clock')
     # One statement supplies both windows from one MVCC snapshot. No current

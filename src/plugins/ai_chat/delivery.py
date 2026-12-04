@@ -164,9 +164,7 @@ class DeliveryStore:
         now: int | None = None,
         transaction_cursor: StoreCursor | None = None,
     ) -> tuple[Delivery, bool]:
-        if target_scope.platform == "qq-official" or (
-            target_scope.account is not None and target_scope.account.platform == "qq-official"
-        ):
+        if target_scope.platform in {"qq-official", "discord"} or target_scope.account is not None:
             raise ValueError("official deliveries require the account-bound outbox")
         key = " ".join(str(idempotency_key).split())[:300]
         if not key:
@@ -457,7 +455,7 @@ class DeliveryStore:
         observed_at: int | None = None,
         window_seconds: int = 600,
     ) -> Delivery | None:
-        if target_scope.platform == "qq-official":
+        if target_scope.account is not None or target_scope.platform in {"qq-official", "discord"}:
             return None
         timestamp = int(time.time() if observed_at is None else observed_at)
         fingerprint = body_fingerprint(
