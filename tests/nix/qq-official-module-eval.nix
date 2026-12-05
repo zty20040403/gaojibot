@@ -32,6 +32,15 @@
   bot = native.systemd.services.gaoji;
   noPlatform = evaluate {};
   badHost = value: evaluate {qqOfficial = official // {hostConfigFile = value;};};
+  discord = {
+    enable = true;
+    appId = "TEST_APP";
+    environment = "test";
+    tokenFile = "/run/secrets/TEST-discord-token";
+    ownerUserIds = ["TEST_OWNER" "TEST_OTHER_OWNER"];
+  };
+  both = evaluate {qqOfficial = official; inherit discord;};
+  badDiscord = overrides: evaluate {qqOfficial = official; discord = discord // overrides;};
   tests = {
     nativeAssertionsPass = failures native == [];
     nativeLoadsProtectedHostPath = (environment native).AI_QQ_OFFICIAL_HOST_CONFIG_FILE == "/run/credentials/gaoji.service/qq-official-host-config";
@@ -41,6 +50,22 @@
     relativeHostPathRejected = failures (badHost "TEST-host.json") != [];
     traversingHostPathRejected = failures (badHost "/run/secrets/../TEST-host.json") != [];
     contextHostPathRejected = failures (badHost "${self}/TEST-host.json") != [];
+    discordDisabledByDefault = !(environment native ? AI_DISCORD_ENABLED)
+      && !(builtins.any (value: lib.hasPrefix "discord-token:" value) (credentials native));
+    bothPlatformsAssertionsPass = failures both == [];
+    discordEnvironment = (environment both).AI_DISCORD_ENABLED == "true"
+      && (environment both).AI_DISCORD_APP_ID == "TEST_APP"
+      && (environment both).AI_DISCORD_ENVIRONMENT == "test"
+      && (environment both).AI_DISCORD_OWNER_USER_IDS == "TEST_OWNER,TEST_OTHER_OWNER"
+      && (environment both).AI_DISCORD_TOKEN_FILE == "/run/credentials/gaoji.service/discord-token"
+      && builtins.elem "discord-token:/run/secrets/TEST-discord-token" (credentials both);
+    discordMissingAppRejected = failures (badDiscord {appId = "";}) != [];
+    discordMissingOwnerRejected = failures (badDiscord {ownerUserIds = [];}) != [];
+    discordEmptyOwnerRejected = failures (badDiscord {ownerUserIds = ["  "];}) != [];
+    discordMissingTokenRejected = failures (badDiscord {tokenFile = null;}) != [];
+    discordStoreTokenRejected = failures (badDiscord {tokenFile = "/nix/store/TEST-token";}) != [];
+    discordRelativeTokenRejected = failures (badDiscord {tokenFile = "TEST-token";}) != [];
+    discordContextTokenRejected = failures (badDiscord {tokenFile = "${self}/TEST-token";}) != [];
     interestTimer = builtins.elem "timers.target" timer.wantedBy && timer.timerConfig.Persistent
       && timer.timerConfig.OnCalendar == "*-*-* 05:00:00 Asia/Shanghai" && timer.timerConfig.Unit == "gaoji-interest.service";
     interestAccount = interest.serviceConfig.Type == "oneshot" && interest.serviceConfig.User == "gaoji-interest"

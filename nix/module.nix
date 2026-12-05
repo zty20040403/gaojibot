@@ -192,6 +192,35 @@ in {
       };
     };
 
+    discord = {
+      enable = lib.mkEnableOption "Discord durable ingress, shared turns and delivery";
+
+      appId = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Discord application ID used in the account key.";
+      };
+
+      environment = lib.mkOption {
+        type = lib.types.enum ["production" "sandbox" "test"];
+        default = "production";
+        description = "Discord account namespace environment.";
+      };
+
+      tokenFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/secrets/TEST-discord-token";
+        description = "Protected bot token file, supplied as an absolute string outside the Nix store and loaded with systemd credentials.";
+      };
+
+      ownerUserIds = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [];
+        description = "Discord user IDs granted host owner authority and private-message admission.";
+      };
+    };
+
     user = lib.mkOption {
       type = lib.types.str;
       default = serviceName;
@@ -416,6 +445,15 @@ in {
         message = "QQ official ingress requires protected appIdFile, appSecretFile and bindPepperFile absolute string paths outside /nix/store, without Nix string context or dot segments";
       }
       {
+        assertion = !cfg.discord.enable || (
+          builtins.match ".*[^[:space:]].*" cfg.discord.appId != null
+          && officialCredentialPath cfg.discord.tokenFile
+          && cfg.discord.ownerUserIds != []
+          && lib.all (id: builtins.match ".*[^[:space:]].*" id != null && !(lib.hasInfix "," id)) cfg.discord.ownerUserIds
+        );
+        message = "Discord requires an appId, a protected tokenFile outside /nix/store, and at least one owner user ID";
+      }
+      {
         assertion =
           !cfg.qqOfficial.enable
           || (
@@ -501,6 +539,13 @@ in {
           AI_QQ_OFFICIAL_INBOX_PAYLOAD_TTL_HOURS = toString cfg.qqOfficial.inboxPayloadTtlHours;
           AI_QQ_OFFICIAL_MARKDOWN = boolString cfg.qqOfficial.markdown;
         }
+        // lib.optionalAttrs cfg.discord.enable {
+          AI_DISCORD_ENABLED = "true";
+          AI_DISCORD_APP_ID = cfg.discord.appId;
+          AI_DISCORD_ENVIRONMENT = cfg.discord.environment;
+          AI_DISCORD_TOKEN_FILE = "/run/credentials/${serviceName}.service/discord-token";
+          AI_DISCORD_OWNER_USER_IDS = lib.concatStringsSep "," cfg.discord.ownerUserIds;
+        }
         // lib.optionalAttrs cfg.voiceAsr.enable {
           AI_VIDEO_WHISPER_MODEL_PATH = toString cfg.voiceAsr.model;
         }
@@ -530,7 +575,8 @@ in {
             ++ lib.optional (cfg.qqOfficial.enable && cfg.qqOfficial.appIdFile != null) "qq-official-app-id:${cfg.qqOfficial.appIdFile}"
             ++ lib.optional (cfg.qqOfficial.enable && cfg.qqOfficial.appSecretFile != null) "qq-official-app-secret:${cfg.qqOfficial.appSecretFile}"
             ++ lib.optional (cfg.qqOfficial.enable && cfg.qqOfficial.bindPepperFile != null) "qq-official-bind-pepper:${cfg.qqOfficial.bindPepperFile}"
-            ++ lib.optional (cfg.qqOfficial.enable && cfg.qqOfficial.hostConfigFile != null) "qq-official-host-config:${cfg.qqOfficial.hostConfigFile}";
+            ++ lib.optional (cfg.qqOfficial.enable && cfg.qqOfficial.hostConfigFile != null) "qq-official-host-config:${cfg.qqOfficial.hostConfigFile}"
+            ++ lib.optional (cfg.discord.enable && cfg.discord.tokenFile != null) "discord-token:${cfg.discord.tokenFile}";
 
           NoNewPrivileges = true;
           PrivateTmp = true;
