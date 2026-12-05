@@ -43,6 +43,8 @@ class OfficialApplicationRuntime:
                 register_http_surfaces(app,context,settings=self.settings,version=BOT_VERSION,logger=self.logger)
                 from .adapters.qq_official.composition import start_account
                 await start_account(context,self.env)
+                from .adapters.discord.composition import start_account as start_discord_account
+                await start_discord_account(context,self.env)
                 await start_background_tasks(context,maintenance=maintenance)
                 from .application_diagnostics import start_application_diagnostics
                 await start_application_diagnostics(app,context)
