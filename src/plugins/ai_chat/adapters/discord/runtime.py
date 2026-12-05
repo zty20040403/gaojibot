@@ -220,14 +220,14 @@ class DiscordRuntime:
         if self._stopping:
             return
         self._stopping, self.authenticated = True, False
+        if self._task and self._task is not asyncio.current_task():
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
         if self.gateway:
             await self.gateway.stop()
         for task in tuple(self._turn_tasks):
             task.cancel()
         await asyncio.gather(*self._turn_tasks, return_exceptions=True)
-        if self._task and self._task is not asyncio.current_task():
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
         if self.sender:
             await self.sender.stop()
         if self.services.agent_service:
