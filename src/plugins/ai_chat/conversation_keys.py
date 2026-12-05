@@ -11,7 +11,7 @@ from .platform_types import AccountKey, ActorKey, InboundMessage
 
 
 def account_job_kind(stage: str, account_key: str) -> str:
-    if stage not in {"ingest", "turn", "agent", "subagent", "file", "file_import", "reminder", "routine", "wiki", "semantic"}:
+    if stage not in {"ingest", "turn", "attachment", "agent", "subagent", "file", "file_import", "reminder", "routine", "wiki", "semantic"}:
         raise ValueError("Invalid official account job stage")
     AccountKey.parse(account_key)
     return "qq_official." + stage + "." + hashlib.sha256(account_key.encode("utf-8")).hexdigest()
