@@ -7,3 +7,6 @@ c3d0420a4a7b85826dad6e8bb17ee15ed27cda5b:tests/test_qq_official_inbox.py:generic
 d041a0eae8147c3b3a7d95baf0b817e1c6b21979:tests/test_task_file_outbox.py:generic-api-key:122
 b03ad34481d09f23ca5b1ae0ae1e404ca32303ef:tests/test_file_outbox_process_loss.py:generic-api-key:88
 97b27d271318eae526e9c2de05fa1708fe842026:tests/test_ops_deployment_runner.py:generic-api-key:155
+# SHA-256 of the Discord foreground tool schemas in a test, not a credential:
+# the discord-api-token rule matches the hex digest after DISCORD_ in its name.
+eee25574e9d2305e12c2dd97f8814c410e23b94f:tests/test_platform_tool_catalog.py:discord-api-token:53
