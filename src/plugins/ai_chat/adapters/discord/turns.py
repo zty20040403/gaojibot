@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 from ...application.commands import CommandPolicy, CommandResult, CommandServices, dispatch_command, parse_command
+from ...application.conversation_control import receipt_result
 from ...application.turn_consumer import TurnConsumer, build_turn_orchestrator
 from ...model_billing import foreground
 from ...model_catalog import SUPPORTED_REASONING_EFFORTS
@@ -93,9 +94,15 @@ class DiscordTurns(TurnConsumer):
                         allow_effort_read=True, allow_effort_change=True, shared_model=True)
             return await self._calls(read)
 
+        async def control(current, parsed):
+            def read():
+                with life.effect_scope(current) as cursor:
+                    return receipt_result(cursor, life.handle.inbox_id, parsed)
+            return await self._calls(read)
+
         services = CommandServices(running_tasks=self.app.running_tasks,
             model_preferences=self.app.model_preferences, reasoning_preferences=self.app.reasoning_preferences,
-            host_policy=policy, db_call=guarded)
+            host_policy=policy, db_call=guarded, conversation_control=control)
         result = await dispatch_command(request, inbound, services=services) if request else CommandResult('unsupported', '此入口暂不支持该命令。')
         await life.finish(turn_id=None, status='succeeded', trace=None, final_text=result.text,
                           error_code='', scope_key=inbound.scope.key)

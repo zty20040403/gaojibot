@@ -1,16 +1,17 @@
 """Discord transport evidence joins the shared inbox/ledger transaction."""
 import json
 import time
+from functools import partial
 
 from src.discord_api.events import Ready, parse_dispatch
 from src.discord_api.gateway import GatewaySession
+from ...application.conversation_control import ingest as ingest_control
 from ...conversation_keys import account_job_kind
 from ...message_ir import render_prompt_text
 from ...platform_types import ActorKey, EndpointKey
 from ...platform_delivery.inbox import Acceptance, InboxStore, write_to_ledger
 from ...platform_delivery.identity_store import observe_identity
 from ...platform_delivery.store import IngressError, activate_route
-from ...platform_delivery.conversation_control import state
 
 
 class DiscordInbox(InboxStore):
@@ -110,7 +111,7 @@ class DiscordInbox(InboxStore):
             endpoint_row=row, decoded=decoded, input_text=render_prompt_text(decoded.body), input_version=1,
             trigger_requested=decoded.mentions_bot, ledger=self.ledger, now=now,
             ledger_values=self._ledger_values, record_index=lambda *args: None,
-            control=lambda cursor, **kw: (None, state(cursor, endpoint)), allow_reply=lambda *args: True)
+            control=partial(ingest_control, authority=self.identity), allow_reply=lambda *args: True)
         if self.cache is not None:
             self.cache.enqueue(cursor, endpoint, ingested.canonical_message_id, decoded.body, now)
         if ingested.reply_requested:

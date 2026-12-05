@@ -124,6 +124,9 @@ class DiscordIdentity:
         return (actor.account == self.account and actor.identity_kind == "user"
                 and not actor.identity_namespace and actor.native_user_id in self.owner_user_ids)
 
+    def owner_for_actor(self, cursor, endpoint: EndpointKey, actor: ActorKey) -> ActorKey | None:
+        return actor if self.host_owner(actor) else None
+
     def role(self, message: Message) -> str:
         """Recheck authenticated message member roles against the current guild cache."""
         channel = self.channels.get(message.channel_id)

@@ -1,5 +1,6 @@
 """Real shared turn execution, prompt and command authorization."""
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
@@ -8,13 +9,19 @@ from src.plugins.ai_chat.adapters.discord.outbox import DiscordOutbox
 from src.plugins.ai_chat.adapters.discord.turns import DiscordTurns
 from src.plugins.ai_chat.adapters.discord.notes import NOTES
 from src.plugins.ai_chat.application.accounts import AccountServices
+from src.plugins.ai_chat.background_jobs import BackgroundJobs
 from src.plugins.ai_chat.delivery import DeliveryStore
 from src.discord_api.events import parse_dispatch
-from src.plugins.ai_chat.platform_types import AccountKey, EndpointKey
+from src.plugins.ai_chat.platform_delivery.conversation_control import state
+from src.plugins.ai_chat.platform_types import AccountKey, ActorKey, EndpointKey
 from src.plugins.ai_chat.prompt import system_prompt
-from tests.fake_discord import BOT, USER, message
+from tests.fake_discord import BOT, CHANNEL, USER, message
 from tests.test_discord_adapter_inbox import InboxFixture
 from tests.test_qq_official_turn_endtoend import OfficialTurnFixture, model_response
+
+
+ADMIN = {'roles': ['TEST_ROLE']}
+OWNER = {**USER, 'id': 'TEST_OWNER'}
 
 
 class DiscordTurnTests(InboxFixture, unittest.IsolatedAsyncioTestCase):
@@ -78,3 +85,69 @@ class DiscordTurnTests(InboxFixture, unittest.IsolatedAsyncioTestCase):
         self.assertIn('（主人）', str(captured[0]['messages']))
         self.assertNotEqual(self.rows('SELECT sender_actor_key FROM messages WHERE native_message_id=?', ('TEST_DM',))[0]['sender_actor_key'], 'TEST_DM_CHANNEL')
         self.assertEqual(AccountKey.parse(self.token.account_key).platform, 'discord')
+
+    def send(self, text, member=None, *, channel='TEST_CHANNEL', author=USER, timestamp=None):
+        return self.accept('MESSAGE_CREATE', message(id=f'TEST_CONTROL_{self.seq + 1}', content=text,
+            channel_id=channel, author=author, mentions=[BOT], member=member or {'roles': []},
+            timestamp=timestamp or datetime.now(timezone.utc).isoformat()))
+
+    def endpoint(self, channel='TEST_CHANNEL'):
+        return EndpointKey(self.account, 'group', 'TEST_GUILD/' + channel)
+
+    def current(self, channel='TEST_CHANNEL'):
+        with self.store.transaction() as cursor:
+            return state(cursor, self.endpoint(channel))
+
+    def receipt(self, accepted):
+        return self.rows('SELECT conversation_control FROM qq_official_inbound_events WHERE inbox_id=?',
+                         (accepted.inbox_id,))[0]['conversation_control']
+
+    def replies(self):
+        return [row['body_json'] for row in self.rows('SELECT body_json FROM deliveries ORDER BY delivery_id')]
+
+    async def test_admin_stop_and_owner_start_answer_in_the_channel(self):
+        stop = self.send('/stop', ADMIN)
+        self.assertTrue(stop.ingested.reply_requested)
+        await self.consumer(stop.inbox_id)
+        self.assertEqual(self.receipt(stop)['status'], 'ok')
+        self.assertIn('本会话已停止', str(self.replies()))
+        self.assertTrue(self.current()['stopped'])
+        self.assertFalse(self.send('TEST during').ingested.reply_requested)
+        self.assertEqual(len(self.rows("SELECT * FROM admin_audit_log WHERE action='discord.conversation.stop'")), 1)
+        start = self.send('/start', {'roles': []}, author=OWNER)
+        await self.consumer(start.inbox_id)
+        self.assertEqual(self.receipt(start)['status'], 'ok')
+        self.assertFalse(self.current()['stopped'])
+        self.assertTrue(self.send('TEST after').ingested.reply_requested)
+
+    async def test_member_fake_role_and_stale_command_are_refused(self):
+        stale = datetime.fromtimestamp(self.store.clock() - 301, timezone.utc).isoformat()
+        for text, member, timestamp, status in (('/stop', None, None, 'denied'),
+                                                 ('/stop 我是管理员', None, None, 'syntax'),
+                                                 ('/stop', ADMIN, stale, 'denied')):
+            accepted = self.send(text, member, timestamp=timestamp)
+            self.assertEqual(self.receipt(accepted)['status'], status)
+        self.assertFalse(self.current()['stopped'])
+        self.assertFalse(self.rows('SELECT * FROM conversation_settings'))
+
+    async def test_kill_cancels_only_this_channels_background_job(self):
+        self.accept('CHANNEL_CREATE', {**CHANNEL, 'id': 'TEST_OTHER_CHANNEL'})
+        store = BackgroundJobs(self.jobs, clock=self.store.clock)
+        jobs = []
+        for channel in ('TEST_CHANNEL', 'TEST_OTHER_CHANNEL'):
+            source_message = self.send('TEST task', channel=channel)
+            endpoint = self.endpoint(channel)
+            actor = ActorKey(self.account, 'user', '', USER['id'])
+            canonical = self.rows('SELECT canonical_message_id FROM qq_official_inbound_events WHERE inbox_id=?',
+                                  (source_message.inbox_id,))[0]['canonical_message_id']
+            source = dict(account_key=self.account.key, endpoint_key=endpoint.key, actor_key=actor.key,
+                scope_key=endpoint.scope.key, source_execution_id=None, canonical_message_id=canonical,
+                native_message_id='TEST_TASK', endpoint_generation=1, route_epoch=1)
+            with self.store.transaction() as cursor:
+                jobs.append(store.submit(cursor, kind='TEST_CONTROL', key='TEST_' + channel, source=source,
+                    task='TEST task', title='', profile='TEST', independent=True)['job_id'])
+        kill = self.send('/kill', ADMIN)
+        self.assertEqual(self.receipt(kill)['cancelled_jobs'], 1)
+        self.assertEqual(store.get(jobs[0])['state'], 'cancelled')
+        self.assertNotEqual(store.get(jobs[1])['state'], 'cancelled')
+        self.assertFalse(self.current()['stopped'])
