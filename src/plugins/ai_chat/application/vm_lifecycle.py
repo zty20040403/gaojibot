@@ -17,7 +17,7 @@ UNIT_EXTS = ('.service', '.socket', '.timer', '.path', '.target')
 
 
 class VMLifecycle:
-    def __init__(self, *, sessions, manager, calls, gateway, logger, clock, runtime, app, http_factory):
+    def __init__(self, *, sessions, manager, calls, gateway, logger, clock, runtime, app, http_factory, tool_inbound=None):
         self.transaction, self.lease, self.manager, self.calls = sessions.transaction, sessions.lease, manager, calls
         self.gateway, self.logger, self.app = gateway, logger, app
         self.clock = clock
@@ -31,7 +31,13 @@ class VMLifecycle:
         self.api = VMAPIAuthority(self.credentials, actions=VMWriteAdmission(self.store))
         self.browser = BrowserRuntime(self)
         self.http = http_factory(self, runtime, app, logger)
+        self.tool_inbound = tool_inbound
         self.closed, self.restoring = False, None
+
+    def tool_session(self, scope):
+        inbound = self.tool_inbound(scope.identity.endpoint) if self.tool_inbound is not None else None
+        return ContainerToolSession(self.app, scope, self.http, inbound=inbound,
+            ask_handler=self.ask_handler, units_handler=self)
 
     def route(self, owner):
         with self.transaction() as cursor:
@@ -184,15 +190,7 @@ class VMLifecycle:
         return True
 
     async def start(self):
-        if getattr(self.manager, 'conversation_lifecycle', None) not in (None, self):
-            raise RuntimeError('vm_lifecycle_already_attached')
-        self.manager.conversation_lifecycle = self
-        self.gateway.vm_authority = self.api
-        self.gateway.vm_handler = self.http.handle
-        self.gateway.vm_tool_session = lambda scope: ContainerToolSession(
-            self.app, scope, self.http, ask_handler=self.ask_handler, units_handler=self,
-        )
-        await self.gateway.start()
+        self.app.gateway_router.register_lifecycle(self.lease.account_key, self)
         self.restoring = asyncio.create_task(self.restore())
 
     async def restore(self):
@@ -204,6 +202,8 @@ class VMLifecycle:
                 if not owner.startswith('qqo:conversation:') or self.closed:
                     continue
                 try:
+                    if not await self.app.gateway_router.owns(owner, self.lease.account_key):
+                        continue
                     if await self.manager._running(sid):
                         await self.ready(owner, sid, automatic=True)
                     elif int(item.get('resident_units') or 0) > 0 or self._disk_systemd_unit_count(sid) > 0:
@@ -223,8 +223,7 @@ class VMLifecycle:
 
     async def close(self):
         self.closed = True
-        if getattr(self.manager, 'conversation_lifecycle', None) is self:
-            self.manager.conversation_lifecycle = None
+        self.app.gateway_router.unregister_lifecycle(self.lease.account_key, self)
         if self.restoring is not None:
             self.restoring.cancel()
             await asyncio.gather(self.restoring, return_exceptions=True)

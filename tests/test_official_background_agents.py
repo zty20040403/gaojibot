@@ -31,6 +31,7 @@ from tests.qq_official_turn_fixture import ExecutionFixture
 from tests.test_pi_engine import FakePiRpcServer
 from tests.test_background_reports import REPORT
 from tests.tool_loop_fixture import batch, final, tool
+from tests.shared_gateway_fixture import fake_gateway
 from src.plugins.ai_chat.tools.background import DEFINITIONS
 
 
@@ -97,6 +98,7 @@ class OfficialBackgroundTests(unittest.IsolatedAsyncioTestCase):
                 {'source_revision':revision,'embedding_identity':embedding_identity(embedder)}),[1]+[0]*1023,model=embedder.model)
             app.settings = replace(app.settings,semantic_enabled=True)
             app.semantic_recall = SemanticRecallService(embedder,backend)
+        fake_gateway(app)
         service = OfficialBackgroundAgents(runtime, f.token, app)
         runtime.services.agent_service = service
         source = dict(account_key=f.account.key, endpoint_key=f.endpoint.key, actor_key=f.actor.key,

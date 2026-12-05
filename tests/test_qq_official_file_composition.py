@@ -90,6 +90,13 @@ class FileCompositionTests(unittest.IsolatedAsyncioTestCase):
         runtime.migration_factory = host
         app.sandbox_manager = self.manager
         app.semantic_recall = None
+        app.database = self.database
+        from src.plugins.ai_chat.application.gateway_router import build_gateway
+        app.job_gateway, app.gateway_router = build_gateway(app)
+        self.manager.conversation_lifecycle = app.gateway_router
+        self.addAsyncCleanup(app.gateway_router.close)
+        self.addAsyncCleanup(app.job_gateway.close)
+        await app.job_gateway.start()
         self.assertTrue(await runtime.start())
         await asyncio.wait_for(self.fake.wait_ready(), 5)
         await self.wait_db("SELECT bot_native_id FROM qq_official_accounts WHERE bot_identity_source='ready'")

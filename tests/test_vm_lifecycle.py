@@ -11,6 +11,7 @@ from src.bot_storage.async_calls import DatabaseCalls
 from src.plugins.ai_chat.adapters.qq_official.background_factory import background_agents as OfficialBackgroundAgents
 from src.plugins.ai_chat.adapters.qq_official.host_config import HostConfiguration
 from src.plugins.ai_chat.application.accounts import AccountServices
+from src.plugins.ai_chat.application.gateway_router import build_gateway
 from src.plugins.ai_chat.background_tools import workspace_owner
 from src.plugins.ai_chat.config import settings
 from src.plugins.ai_chat.model_catalog import ModelCatalog,ModelProfile
@@ -39,10 +40,16 @@ class VMLifecycleTests(OutboxFixture,unittest.IsolatedAsyncioTestCase):
         app = SimpleNamespace(database=self.database,settings=replace(settings,background_gateway_port=free_port()),
             sandbox_manager=self.manager,logger=logging.getLogger(__name__),
             model_preferences=SimpleNamespace(get_explicit=lambda _:None),model_catalog=ModelCatalog({'TEST_MODEL':profile},default_profile='TEST_MODEL'))
+        app.db_call = calls
+        app.job_gateway, app.gateway_router = build_gateway(app)
+        self.manager.conversation_lifecycle = app.gateway_router
+        self.addAsyncCleanup(app.job_gateway.close)
+        await app.job_gateway.start()
         self.service = OfficialBackgroundAgents(runtime,self.token,app)
         self.addAsyncCleanup(self.service.close)
         await self.service.start()
         self.lifecycle = self.service.vm_lifecycle
+        self.manager.conversation_lifecycle = self.lifecycle
         await self.lifecycle.restoring
         self.token_value = (self.guest/'token').read_text()
         self.client = httpx.AsyncClient(trust_env=False,headers={'Authorization':'Bearer '+self.token_value})

@@ -12,8 +12,7 @@ from types import SimpleNamespace
 from ..background_jobs import BackgroundJobs, BackgroundRunner, outcome_of
 from ..background_reports import text_report
 from ..background_tools import BackgroundToolSession, VM_ACTION_TOOLS, workspace_owner
-from ..job_gateway import JobGateway
-from ..pi_engine import BackgroundModelSettings, PiEngine, background_route, upstream_profile
+from ..pi_engine import BackgroundModelSettings, PiEngine
 from ..conversation_scope import ConversationScope
 from ..message_ir import body_from_json, render_fallback_text
 from ..prompt_context import quote_evidence
@@ -93,9 +92,10 @@ def view(row, now):
 
 
 class BackgroundAgents:
-    def __init__(self, runtime, token, app, *, source_role, host_owner, vm_factory, render, notes, wake_source):
+    def __init__(self, runtime, token, app, *, source_role, host_owner, vm_factory, render, notes, wake_source, background_notes=''):
         self.source_role, self.host_owner = source_role, host_owner
         self.render, self.notes, self.wake_source = render, notes, wake_source
+        self.background_notes = background_notes
         self.runtime, self.token, self.app = runtime, token, app
         self.calls, self.clock = runtime._calls, runtime.store.clock
         self.store = BackgroundJobs(runtime.jobs, clock=self.clock)
@@ -106,16 +106,7 @@ class BackgroundAgents:
         settings = app.settings
         self.model_settings = BackgroundModelSettings(app.model_preferences, settings)
 
-        def upstream():
-            return upstream_profile(app.model_catalog, settings)
-        self.gateway = JobGateway(
-            port=settings.background_gateway_port,
-            upstream=upstream,
-            route=lambda candidate: background_route(app.model_catalog, candidate),
-            model=lambda: (self.model_settings.chain(), self.model_settings.get()[1]),
-            logger=app.logger,
-            billing=self.billing,
-        )
+        self.gateway = app.job_gateway
         self.vm_lifecycle = None
         if getattr(getattr(app,'sandbox_manager',None),'backend',None) in {'vm','container'}:
             self.vm_lifecycle = vm_factory(transaction=runtime.store.transaction,lease=token,
@@ -140,6 +131,7 @@ class BackgroundAgents:
         return BillingContext(store,source,self.calls,current=channel.current)
 
     async def start(self):
+        self.app.gateway_router.register_agent(self.token.account_key, self)
         if self.vm_lifecycle is not None:
             await self.vm_lifecycle.start()
 
@@ -295,7 +287,7 @@ class BackgroundAgents:
             inbound,
             question=question,
             current=current,
-            prompt=background_prompt(self.app.settings) + browser,
+            prompt=background_prompt(self.app.settings) + browser + self.background_notes,
             ask_notify=lambda text: self.ask_main(row, text),
             units_handler=self.vm_lifecycle,
         )
@@ -394,10 +386,10 @@ class BackgroundAgents:
     async def close(self):
         if self.vm_lifecycle is not None:
             await self.vm_lifecycle.close()
+        self.app.gateway_router.unregister_agent(self.token.account_key, self)
         for task in self.results.values():
             task.cancel()
         await asyncio.gather(*self.results.values(), return_exceptions=True)
-        await self.gateway.close()
 
 
 @dataclass

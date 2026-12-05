@@ -25,6 +25,7 @@ from src.plugins.ai_chat.quota import UsageStore
 from src.plugins.ai_chat.skills import SkillRegistry
 from src.plugins.ai_chat.tasks import RunningTaskRegistry
 from src.plugins.ai_chat.turn_journal import TurnJournal
+from tests.shared_gateway_fixture import fake_gateway
 
 
 def model_response(content, tool_calls, kwargs):
@@ -52,7 +53,7 @@ class OfficialTurnFixture:
             self.addCleanup(store.close)
         calls = DatabaseCalls()
         self.addAsyncCleanup(calls.close)
-        return SimpleNamespace(
+        app = SimpleNamespace(
             settings=replace(settings, search_enabled=False,background_gateway_port=free_port()), db_call=calls,
             logger=self.logger, model_preferences=ModelPreferenceStore(None),
             reasoning_preferences=ModelPreferenceStore(None), running_tasks=RunningTaskRegistry(),
@@ -63,6 +64,8 @@ class OfficialTurnFixture:
             message_ledger=ledger, turn_journal=journal, conversations=projection, usage_store=usage,
             skill_registry=SkillRegistry(Path(temporary.name) / "skills"),
         )
+        fake_gateway(app)
+        return app
 
     async def open_runtime(self, fake, app):
         fake.app_id = "TEST_COMPOSED_" + self._testMethodName

@@ -101,8 +101,18 @@ class AppContext:
     self_files: SelfFilesStore | None = None
     accounts: dict[str, AccountRuntime] = field(default_factory=dict, repr=False)
     db_call: DatabaseCalls = field(default_factory=DatabaseCalls, repr=False)
+    job_gateway: object = field(init=False, repr=False)
+    gateway_router: object = field(init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
     _closing: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self):
+        from .application.gateway_router import build_gateway
+        self.job_gateway, self.gateway_router = build_gateway(self)
+
+    async def start_gateway(self):
+        self.sandbox_manager.conversation_lifecycle = self.gateway_router
+        await self.job_gateway.start()
 
     async def shutdown(self) -> None:
         if self._closed:
@@ -139,6 +149,8 @@ class AppContext:
                 await account.services.host.migration.close()
         self.accounts.clear()
 
+        await self.job_gateway.close()
+        await self.gateway_router.close()
         await self.db_call.close()
 
         for name, resource in (

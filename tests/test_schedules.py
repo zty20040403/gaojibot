@@ -19,6 +19,7 @@ from src.plugins.ai_chat.quota import UsageStore
 from src.plugins.ai_chat.schedules import Schedules, next_time, ZONE
 from tests.qq_official_turn_fixture import ExecutionFixture
 from tests.test_qq_official_turn_endtoend import model_response
+from tests.shared_gateway_fixture import fake_gateway
 
 
 class ScheduleTests(unittest.TestCase):
@@ -45,6 +46,7 @@ class ScheduleTests(unittest.TestCase):
             model_preferences=SimpleNamespace(get_explicit=lambda _: None),
             settings=SimpleNamespace(background_model='TEST_MODEL', background_effort='high',
                                      background_upstream_profile='', background_gateway_port=0))
+        fake_gateway(app)
         service = OfficialBackgroundAgents(runtime, f.token, app)
         store = Schedules(f.tx, clock=lambda: f.now)
         source = dict(account_key=f.account.key, endpoint_key=f.endpoint.key, actor_key=f.actor.key,
@@ -139,6 +141,7 @@ class ScheduledTurnTests(unittest.IsolatedAsyncioTestCase):
         app.model_preferences = ModelPreferenceStore(None)
         app.message_ledger, app.conversations = f.ledger, None
         app.skill_registry = SimpleNamespace(get=lambda _: None)
+        fake_gateway(app)
         service = OfficialBackgroundAgents(runtime, f.token, app)
         wake = service.container_wake
         service.container_wake = fake_wake

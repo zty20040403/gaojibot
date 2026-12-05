@@ -14,6 +14,7 @@ from src.plugins.ai_chat.model_catalog import ModelCatalog, ModelProfile
 from src.plugins.ai_chat.tools import sources
 from src.plugins.ai_chat.web_search import SearchResult
 from tests.qq_official_turn_fixture import ExecutionFixture
+from tests.shared_gateway_fixture import fake_gateway
 
 
 class JobSearchBudgetTests(unittest.IsolatedAsyncioTestCase):
@@ -29,6 +30,7 @@ class JobSearchBudgetTests(unittest.IsolatedAsyncioTestCase):
             model_preferences=SimpleNamespace(get_explicit=lambda _: None))
         runtime = SimpleNamespace(store=SimpleNamespace(transaction=f.tx, admitted=f.admission, clock=lambda: f.now),
                                   jobs=f.jobs, _calls=calls)
+        fake_gateway(app)
         self.service = OfficialBackgroundAgents(runtime, f.token, app)
         self.addAsyncCleanup(self.service.close)
         source = dict(account_key=f.account.key, endpoint_key=f.endpoint.key, actor_key=f.actor.key,

@@ -268,12 +268,12 @@ class BackgroundToolSession:
 class ContainerToolSession:
     """Unified /job/tool session for container-scoped gvm_ credentials (gaoji CLI, shell, run_code, units)."""
 
-    def __init__(self, app, scope, vm_http, *, ask_handler=None, units_handler=None):
+    def __init__(self, app, scope, vm_http, *, inbound=None, ask_handler=None, units_handler=None):
         self.app, self.scope, self.vm_http = app, scope, vm_http
         self.ask_handler = ask_handler
         self.units_handler = units_handler
         self.endpoint = scope.identity.endpoint
-        _, self.turn, self.registry, shared = build_shared_context(app, self.endpoint)
+        _, self.turn, self.registry, shared = build_shared_context(app, self.endpoint, inbound=inbound)
         self.tools = shared + (GITHUB_TOOL,) + VM_ACTION_TOOLS
 
     async def execute_tool(self, name, arguments):

@@ -9,6 +9,7 @@ from src.plugins.ai_chat.adapters.qq_official.background_factory import backgrou
 from src.plugins.ai_chat.config import Settings
 from src.plugins.ai_chat.pi_engine import PiEngine
 from src.plugins.ai_chat.platform_types import AccountKey
+from tests.shared_gateway_fixture import fake_gateway
 
 
 class PiFactoryTests(unittest.IsolatedAsyncioTestCase):
@@ -30,6 +31,7 @@ class PiFactoryTests(unittest.IsolatedAsyncioTestCase):
             sandbox_backend='container', background_gateway_port=18640)
         app = SimpleNamespace(settings=settings, model_preferences=Mock(), logger=logging.getLogger(__name__),
             model_catalog=Mock(), sandbox_manager=SimpleNamespace(backend='container'))
+        fake_gateway(app)
         with patch('src.plugins.ai_chat.adapters.qq_official.vm_factory.vm_lifecycle'):
             service = create_background_agents(runtime, token, app)
         self.addAsyncCleanup(service.gateway.client.aclose)

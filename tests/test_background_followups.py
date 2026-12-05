@@ -16,6 +16,7 @@ from src.plugins.ai_chat.tools.background import execute, task_context
 from src.plugins.ai_chat.tools.state import ToolContext, TurnState
 from tests.qq_official_turn_fixture import ExecutionFixture
 from tests.test_background_reports import REPORT
+from tests.shared_gateway_fixture import fake_gateway
 
 
 class BackgroundFollowupTests(unittest.IsolatedAsyncioTestCase):
@@ -37,6 +38,7 @@ class BackgroundFollowupTests(unittest.IsolatedAsyncioTestCase):
             skill_registry=SimpleNamespace(prompt_index=lambda: '', get=lambda _: None),
             model_preferences=SimpleNamespace(get_explicit=lambda _: None),
             reasoning_preferences=SimpleNamespace(get_explicit=lambda _: None, get_scope_member_default=lambda _: None))
+        fake_gateway(app)
         self.service = OfficialBackgroundAgents(runtime, f.token, app)
         runtime.services.agent_service = self.service
         self.addAsyncCleanup(self.service.close)

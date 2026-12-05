@@ -19,6 +19,7 @@ from src.plugins.ai_chat.platform_types import ActorKey, EndpointKey
 from tests.qq_official_turn_fixture import ExecutionFixture
 from tests.test_video_format import metadata_clip
 from src.plugins.ai_chat.model_billing import ModelBilling
+from tests.shared_gateway_fixture import fake_gateway
 
 
 class BackgroundVideoTests(unittest.IsolatedAsyncioTestCase):
@@ -47,6 +48,7 @@ class BackgroundVideoTests(unittest.IsolatedAsyncioTestCase):
             model_catalog=ModelCatalog({'testvideo':profile},default_profile='testvideo'),
             llm_gateway=LLMGateway(providers={'openai-chat':Provider()},fallback_enabled=False),
             model_billing=ModelBilling(f.database))
+        fake_gateway(self.app)
         self.service = OfficialBackgroundAgents(runtime,f.token,self.app)
         self.addAsyncCleanup(self.service.close)
         source = dict(account_key=f.account.key,endpoint_key=f.endpoint.key,actor_key=f.actor.key,scope_key=f.endpoint.scope.key,

@@ -83,6 +83,8 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             context.accounts[key] = AccountRuntime(SimpleNamespace(stop=closer(name + ':stop')), object(), services)
         context.background_tasks = SimpleNamespace(stop_all=AsyncMock(return_value=0))
         context.running_tasks = SimpleNamespace(cancel_all_and_wait=AsyncMock(return_value=0))
+        context.job_gateway = SimpleNamespace(close=AsyncMock())
+        context.gateway_router = SimpleNamespace(close=AsyncMock())
         context.db_call = SimpleNamespace(close=closer('shared:db_calls'))
         context.llm_gateway = SimpleNamespace(close=closer('shared:llm'))
         context.logger = Mock()

@@ -38,6 +38,7 @@ class OfficialApplicationRuntime:
             self._context=context
             maintenance.bind(context)
             try:
+                await context.start_gateway()
                 configure_llm_runtime(context.model_catalog,context.llm_gateway)
                 register_http_surfaces(app,context,settings=self.settings,version=BOT_VERSION,logger=self.logger)
                 from .adapters.qq_official.composition import start_account
