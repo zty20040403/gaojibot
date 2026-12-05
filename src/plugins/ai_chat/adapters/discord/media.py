@@ -13,6 +13,7 @@ class MediaConfig:
     local_asr: bool = False
     timeout_seconds: int = 45
     max_download_bytes: int = 100 * 1024 * 1024
+    model_max_tokens: int = 65536
 
 
 class CachedReader:
