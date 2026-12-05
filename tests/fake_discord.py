@@ -162,6 +162,10 @@ class FakeDiscord:
             return web.json_response(GUILD)
         if path == "/guilds/TEST_GUILD/channels":
             return web.json_response([CHANNEL])
+        if path.endswith("/messages") and request.method == "GET":
+            return web.json_response([])
+        if path.startswith("/guilds/TEST_GUILD/members/"):
+            return web.json_response({"user": {**USER, "id": path.rsplit("/", 1)[1]}, "nick": None, "roles": []})
         if path.endswith("/messages") and request.method == "POST":
             return web.json_response(message(id=f"TEST_SENT_{len(self.requests)}", channel_id=path.split('/')[2],
                                              author=BOT, content=payload["content"], nonce=payload["nonce"]))

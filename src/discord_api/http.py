@@ -117,6 +117,15 @@ class RestClient:
         channels = await self._request("GET", f"/guilds/{guild_id}/channels", "/guilds/{guild_id}/channels", guild_id)
         return replace(guild, channels=tuple(parse_channel(item) for item in channels))
 
+    async def channel_messages(self, channel_id: str, *, after: str) -> list[dict]:
+        """At most 100 raw messages after `after`, in Discord's order; read-back sorts them."""
+        return await self._request("GET", f"/channels/{channel_id}/messages", "/channels/{channel_id}/messages",
+                                   channel_id, params={"after": after, "limit": 100})
+
+    async def guild_member(self, guild_id: str, user_id: str) -> dict:
+        return await self._request("GET", f"/guilds/{guild_id}/members/{user_id}",
+                                   "/guilds/{guild_id}/members/{user_id}", guild_id)
+
     async def create_message(self, channel_id: str, content: str, *, nonce: str,
                              allowed_mentions: dict, reply_to: str | None = None,
                              attachments: tuple[Upload, ...] = ()) -> Message:

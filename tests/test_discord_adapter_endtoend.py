@@ -96,6 +96,53 @@ class DiscordEndToEndTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(resumed.store.checkpoint(resumed._token).seq, checkpoint.seq)
                 self.assertEqual({r['target_native_conversation_id'] for r in self.rows('SELECT * FROM deliveries')},
                                  {'TEST_GUILD/TEST_CHANNEL', 'TEST_DM_CHANNEL'})
+                self.assertFalse([r for r in fake.requests if r['method'] == 'GET' and r['path'].endswith('/messages')])
+
+    async def test_new_session_reads_back_what_was_said_meanwhile(self):
+        def rest(**changes):
+            # REST messages name neither their server nor the author's member roles.
+            return {key: value for key, value in message(**changes).items() if key != 'guild_id'}
+        async def completion(**kwargs):
+            return model_response('TEST_REPLY', [], kwargs)
+        with patch('src.plugins.ai_chat.agent_loop._create_completion', new=completion):
+            async with FakeDiscord() as fake:
+                runtime = await self.open(fake)
+                await fake.emit('MESSAGE_CREATE', message(id='1000', mentions=[BOT]))
+                await fake.emit('MESSAGE_CREATE', message(id='TEST_DM', guild_id=None, channel_id='TEST_DM_CHANNEL',
+                                                          author={**USER, 'id': 'TEST_OWNER'}))
+                await self.wait_for(lambda: len(self.rows("SELECT * FROM deliveries WHERE status='committed'")) == 2)
+                runtime.store.on_session(runtime._token, None)  # Discord no longer resumes this session.
+                await runtime.stop()
+                fake.responses[('GET', '/channels/TEST_CHANNEL/messages')].append((200, [
+                    rest(id='1002', mentions=[BOT]), rest(id='1001'), rest(id='1000', mentions=[BOT])], {}))
+                fake.responses[('GET', '/channels/TEST_DM_CHANNEL/messages')].append((403, {'code': 50001}, {}))
+                await self.open(fake)
+                await self.wait_for(lambda: len(self.rows("SELECT * FROM deliveries WHERE status='committed'")) == 3)
+                await self.wait_for(lambda: any(c.args[:2] == ('Discord read-back skipped channel %s: %s', 'TEST_DM_CHANNEL')
+                                                for c in self.logger.warning.call_args_list))
+        self.assertEqual([r['native_message_id'] for r in self.rows(
+            "SELECT native_message_id FROM messages WHERE native_message_id IN ('1000','1001','1002') ORDER BY canonical_message_id")],
+            ['1000', '1001', '1002'])
+        members = [r for r in fake.requests if r['path'].startswith('/guilds/TEST_GUILD/members/')]
+        self.assertEqual([r['path'] for r in members], ['/guilds/TEST_GUILD/members/TEST_USER'])
+        sent = self.rows("SELECT native_message_id FROM deliveries WHERE target_native_conversation_id='TEST_GUILD/TEST_CHANNEL'")
+        self.assertEqual([r['query']['after'] for r in fake.requests
+                          if r['method'] == 'GET' and r['path'] == '/channels/TEST_CHANNEL/messages'], [sent[0]['native_message_id']])
+
+    async def test_read_back_leaves_what_is_past_its_page_limit(self):
+        page = [{key: value for key, value in message(id=str(2000 + i)).items() if key != 'guild_id'} for i in range(100)]
+        async with FakeDiscord() as fake:
+            runtime = await self.open(fake)
+            await fake.emit('MESSAGE_CREATE', message(id='1000'))
+            await self.wait_for(lambda: bool(self.rows("SELECT * FROM messages WHERE native_message_id='1000'")))
+            runtime.store.on_session(runtime._token, None)
+            await runtime.stop()
+            fake.responses[('GET', '/channels/TEST_CHANNEL/messages')].append((200, page, {}))
+            with patch('src.plugins.ai_chat.adapters.discord.runtime.READ_BACK_PAGES', 1):
+                await self.open(fake)
+                await self.wait_for(lambda: len(self.rows('SELECT * FROM messages WHERE native_message_id LIKE ?', ('2%',))) == 100)
+                warning = ('Discord read-back left the rest of channel %s after %d messages', 'TEST_CHANNEL', 100)
+                await self.wait_for(lambda: warning in [c.args for c in self.logger.warning.call_args_list])
 
     async def test_private_wake_after_resume_uses_recorded_owner(self):
         async def completion(**kwargs):

@@ -4,7 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from src.bot_storage import DatabaseCalls
-from src.discord_api.events import Dispatch
+from src.discord_api.errors import DiscordAPIError
+from src.discord_api.events import Dispatch, parse_dispatch
 from src.discord_api.gateway import GatewayConnection
 from src.discord_api.http import RestClient
 from ...application.accounts import AccountServices
@@ -24,6 +25,8 @@ from .media import DiscordMedia
 from .outbox import DiscordOutbox
 from .sender import DiscordSender
 from .turns import DiscordTurns
+
+READ_BACK_PAGES = 10
 
 
 class DiscordRuntime:
@@ -56,6 +59,42 @@ class DiscordRuntime:
         peers = await self._calls(self.store.private_peers, self._token)
         for endpoint, actor in peers:
             self.store.identity.restore_private(endpoint, actor)
+
+    async def _read_back(self):
+        """A new session replays nothing: read what each stored chat was sent meanwhile."""
+        for endpoint, after in await self._calls(self.store.latest_messages, self._token):
+            guild, _, channel = endpoint.native_conversation_id.rpartition('/')
+            members, read = {}, 0
+            try:
+                for _ in range(READ_BACK_PAGES):
+                    page = sorted(await self.rest.channel_messages(channel, after=after),
+                                  key=lambda item: (len(item['id']), item['id']))
+                    for data in page:
+                        if guild:
+                            # REST names neither the server nor the author's member roles.
+                            author = data['author']['id']
+                            if author not in members:
+                                members[author] = await self._member(guild, author)
+                            data = {**data, 'guild_id': guild, 'member': members[author]}
+                        event = parse_dispatch({'op': 0, 's': None, 't': 'MESSAGE_CREATE', 'd': data})
+                        self.store.identity.update(event)
+                        await self._calls(self.store.read_back, event, token=self._token)
+                    read += len(page)
+                    if len(page) < 100:
+                        break
+                    after = page[-1]['id']
+                else:
+                    self.logger.warning('Discord read-back left the rest of channel %s after %d messages', channel, read)
+            except DiscordAPIError as error:
+                self.logger.warning('Discord read-back skipped channel %s: %s', channel, error)
+
+    async def _member(self, guild, user):
+        try:
+            return await self.rest.guild_member(guild, user)
+        except DiscordAPIError as error:
+            if error.status != 404:
+                raise
+            return None
 
     async def start(self):
         self.loaded = self.config.load()
@@ -158,6 +197,9 @@ class DiscordRuntime:
             await self._restore_private_peers()
             self.authenticated = True
             self.ready.set()
+            if event.event_type == 'READY':
+                # Later gateway events wait in this loop, so what was read back is taken first.
+                await self._read_back()
         self.sender.wake()
 
     async def _turn(self, job):

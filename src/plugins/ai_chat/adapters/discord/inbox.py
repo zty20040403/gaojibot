@@ -88,6 +88,27 @@ class DiscordInbox(InboxStore):
                 gateway_state='active',updated_at=? WHERE account_key=?""", (session, event.seq, url, now, account.key))
             return result
 
+    def latest_messages(self, token):
+        """Each admitted endpoint's newest stored native message, where read-back starts."""
+        with self.transaction() as cursor:
+            self.epoch_guard(cursor, token)
+            rows = cursor.execute("""SELECT DISTINCT ON (q.endpoint_key) q.endpoint_key,q.native_message_id
+                FROM qq_official_messages q JOIN qq_official_endpoints e ON e.endpoint_key=q.endpoint_key
+                WHERE q.account_key=? AND e.binding_state='active' AND e.membership_state='present'
+                ORDER BY q.endpoint_key,q.canonical_message_id DESC,q.native_message_id DESC""",
+                (token.account_key,)).fetchall()
+        return [(EndpointKey.parse(row['endpoint_key']), row['native_message_id']) for row in rows]
+
+    def read_back(self, event, *, token):
+        """A message read over REST joins the inbox like a gateway one, without a sequence checkpoint."""
+        now = int(self.clock())
+        decoded = self.identity.decode(event, now)
+        if not decoded:
+            return Acceptance('skipped')
+        with self.transaction() as cursor:
+            self.epoch_guard(cursor, token, for_update=True)
+            return self._message(cursor, event, decoded, token, now)
+
     def _message(self, cursor, event, decoded, token, now):
         endpoint, account = decoded.endpoint, decoded.endpoint.account
         row = self._endpoint(cursor, endpoint, now)
