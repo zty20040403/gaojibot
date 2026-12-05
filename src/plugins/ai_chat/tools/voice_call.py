@@ -4,7 +4,8 @@ from .registry import FunctionTool
 
 
 def enabled(context):
-    if context.inbound is None or context.inbound.endpoint.kind != 'private' or not progress.enabled(context):
+    if (context.inbound is None or context.inbound.endpoint.account.platform != 'qq-official'
+            or context.inbound.endpoint.kind != 'private' or not progress.enabled(context)):
         return False
     settings = context.app.settings
     return bool(settings.voice_app_id and settings.voice_access_key) and settings.admin_origin.startswith('https://')
