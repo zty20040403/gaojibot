@@ -73,7 +73,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(len(service.store.list(f.endpoint.key, f.actor.key)), 2)
         with f.tx() as cursor:
             self.assertEqual([row['id'] for row in store.list(cursor, f.endpoint.key, f.actor.key)], [two['id']])
-        from src.plugins.ai_chat.adapters.qq_official.conversation_control import change
+        from src.plugins.ai_chat.application.conversation_control import change
         with f.tx() as cursor:
             change(cursor,f.endpoint,'stop',now=f.now,actor='TEST_ADMIN',authorized=True)
         due = f.query('SELECT next_at FROM schedules WHERE id=?',(two['id'],))[0]['next_at']

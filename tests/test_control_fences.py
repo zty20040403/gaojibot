@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from src.plugins.ai_chat.adapters.qq_official import conversation_control as controls
+from src.plugins.ai_chat.application import conversation_control as controls
 from src.plugins.ai_chat.platform_delivery.executions import ExecutionFenceLost, assert_execution_current
 from src.plugins.ai_chat.background_jobs import BackgroundJobs
 from tests import test_qq_official_sender as sender_base

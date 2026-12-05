@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException
 
 from ..admin_control import AdminVersionConflict
 from ..conversation_config import change as configure
-from ..adapters.qq_official.conversation_control import change
+from ..application.conversation_control import change
 from ..platform_delivery.conversation_control import state
 from ..platform_types import EndpointKey
 from .context import authorize, mutation_context, mutation_payload

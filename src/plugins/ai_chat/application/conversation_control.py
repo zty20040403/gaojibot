@@ -1,4 +1,4 @@
-"""Local control for a physical QQ endpoint, never its shared history alias.
+"""Local control for a physical endpoint, never its shared history alias.
 
 All mutations join the authenticated ingress/admin transaction. Incoming roles
 come only from the top-level author of the authenticated transport dispatch.
@@ -8,11 +8,12 @@ import json
 
 from src.bot_security.store import write_security_audit
 
-from ...application.commands import parse_command
-from ...platform_types import EndpointKey
-from ...platform_delivery.conversation_control import state
+from .commands import CommandResult, parse_command
+from ..platform_types import EndpointKey
+from ..platform_delivery.conversation_control import state
 
 OPERATIONS = frozenset({'stop','start','kill'})
+AUDIT = {'qq-official':'qq.conversation.','discord':'discord.conversation.'}
 
 
 def change(cursor, endpoint, action, *, now, actor, authorized):
@@ -49,7 +50,7 @@ def change(cursor, endpoint, action, *, now, actor, authorized):
         result.update(status='ok',text=text,generation=state(cursor,endpoint)['stop_generation'])
     detail = json.dumps({'actor_ref':hashlib.sha256(actor.encode()).hexdigest(),'outcome':result['status'],
         'cancelled_jobs':result['cancelled_jobs']},separators=(',',':'))
-    write_security_audit(cursor, '', 'qq.conversation.' + action, hashlib.sha256(endpoint.key.encode()).hexdigest(), detail, now)
+    write_security_audit(cursor, '', AUDIT[endpoint.account.platform] + action, hashlib.sha256(endpoint.key.encode()).hexdigest(), detail, now)
     return result
 
 
@@ -82,8 +83,18 @@ def ingest(cursor, *, inbox_id, decoded, text, now, authority=None):
                 summary, cancelled = receipt['text'].split('\n', 1)
                 receipt['text'] = f'## 会话控制\n\n{summary}\n\n## 后台任务\n\n- {cancelled}'
     current = state(cursor,decoded.endpoint)
-    from ...conversation_config import proactive_state
+    from ..conversation_config import proactive_state
     cursor.execute('''UPDATE qq_official_inbound_events SET conversation_generation=?,conversation_stopped=?,conversation_control=?,proactive_generation=?
         WHERE inbox_id=?''',(current['stop_generation'],current['stopped'],json.dumps(receipt) if receipt else None,
             proactive_state(cursor,decoded.endpoint)[1],inbox_id))
     return receipt,current
+
+
+def receipt_result(cursor, inbox_id, parsed):
+    """The command reply is the receipt the inbox transaction already applied."""
+    row = cursor.execute('SELECT conversation_control FROM qq_official_inbound_events WHERE inbox_id=?',
+        (inbox_id,)).fetchone()
+    result = row['conversation_control'] if row else None
+    if result is None or result['action'] != parsed.name:
+        return CommandResult('denied','没有有效的入站控制回执，会话未更改。')
+    return CommandResult(result['status'],result['text'])

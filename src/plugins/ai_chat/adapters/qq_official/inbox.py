@@ -18,7 +18,7 @@ from . import peer_bots
 from .authority import OwnerAuthority
 from .binding import BindingCommand, BindingContext, BindingReducer
 from .codec import DecodedMessage, RejectedMessage, decode_message
-from .conversation_control import ingest as ingest_control
+from ...application.conversation_control import ingest as ingest_control
 from .input_normalization import normalize_input, retired_approval_input
 from ...platform_delivery import inbox as shared_inbox
 from ...platform_delivery.lease import LeaseToken, assert_epoch

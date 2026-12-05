@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 from ...application.commands import CommandResult, quote_command_text
+from ...application.conversation_control import receipt_result
 from .commands import CommandEffectDenied
 
 
@@ -19,12 +20,7 @@ def build_business_services(runtime, app):
         async def control(current,parsed):
             def read():
                 with life.effect_scope(current) as cursor:
-                    row = cursor.execute('SELECT conversation_control FROM qq_official_inbound_events WHERE inbox_id=?',
-                        (life.handle.inbox_id,)).fetchone()
-                    result = row['conversation_control'] if row else None
-                    if result is None or result['action'] != parsed.name:
-                        return CommandResult('denied','没有有效的入站控制回执，会话未更改。')
-                    return CommandResult(result['status'],result['text'])
+                    return receipt_result(cursor, life.handle.inbox_id, parsed)
             return await runtime._calls(read)
         callbacks={'conversation_control':control}
         store=getattr(app,'conversations',None)

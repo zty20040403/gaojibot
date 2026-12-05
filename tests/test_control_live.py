@@ -87,7 +87,7 @@ class LiveControlTests(base.OfficialTurnFixture, unittest.IsolatedAsyncioTestCas
                 await restarted.stop()
 
     async def test_database_control_from_another_process_cancels_live_work(self):
-        from src.plugins.ai_chat.adapters.qq_official.conversation_control import change
+        from src.plugins.ai_chat.application.conversation_control import change
         from src.plugins.ai_chat.platform_types import EndpointKey
         entered,cancelled = asyncio.Event(),asyncio.Event()
         async def completion(**kwargs):

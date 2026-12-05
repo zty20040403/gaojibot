@@ -6,7 +6,7 @@ from unittest.mock import Mock,patch
 
 import httpx
 
-from src.plugins.ai_chat.adapters.qq_official.conversation_control import change
+from src.plugins.ai_chat.application.conversation_control import change
 from src.bot_storage.async_calls import DatabaseCalls
 from src.plugins.ai_chat.ledger import MessageLedger
 from src.plugins.ai_chat.message_vector_worker import MessageVectorWorker,build_worker
