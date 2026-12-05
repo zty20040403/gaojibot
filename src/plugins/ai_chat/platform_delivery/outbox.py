@@ -155,6 +155,9 @@ class OutboxStore:
     def _media_request_matches(self, manifest, job_request):
         raise NotImplementedError
 
+    def _freeze_media_manifest(self, cursor, plan_id, manifest):
+        return manifest
+
     def enqueue(self, token, *, rendered, requester, logical_key, source_scope_key,
                 expires_at, purpose="final", source_native_message_id="",
                 source_canonical_message_id=None, turn_id=None,
@@ -196,6 +199,7 @@ class OutboxStore:
                 manifest, body = self._media_content(uploaded=uploaded, filename=filename, sha256=sha256,
                     byte_size=byte_size, mime=mime, source_native_message_id=source_native_message_id,
                     job_request=job_request)
+                manifest = self._freeze_media_manifest(cursor, ref.plan_id, manifest)
                 cursor.execute("UPDATE delivery_plans SET manifest_json=?,manifest_digest=? WHERE plan_id=?",
                                (manifest, digest(manifest), ref.plan_id))
                 cursor.execute("UPDATE deliveries SET body_json=? WHERE plan_id=?", (body, ref.plan_id))
