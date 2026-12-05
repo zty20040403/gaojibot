@@ -149,7 +149,10 @@ class ActorKey:
         if self.account.platform == "onebot-v11":
             return endpoint.kind == "group" or self.native_user_id == endpoint.native_conversation_id
         if self.account.platform == "discord":
-            return self.identity_kind in {"user", "bot"} and not self.identity_namespace
+            return ((self.identity_kind in {"user", "bot"} and not self.identity_namespace)
+                    or (endpoint.kind == "group" and self.identity_kind == "group_member"
+                        and self.identity_namespace == endpoint.native_conversation_id
+                        and self.native_user_id == "container"))
         # New adapters must explicitly establish one of these identity domains.
         if self.identity_kind == "group_member":
             return endpoint.kind == "group" and self.identity_namespace == endpoint.native_conversation_id
