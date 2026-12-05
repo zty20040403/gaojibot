@@ -192,6 +192,8 @@ class AppContextTests(unittest.IsolatedAsyncioTestCase):
         logger = RecordingLogger()
         test_settings = replace(
             settings,
+            postgres_dsn=database.dsn,
+            postgres_schema=database.schema,
             ledger_enabled=True,
             turn_journal_enabled=True,
             outbox_enabled=True,
